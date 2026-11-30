@@ -21,6 +21,22 @@ class EventService {
     return _parse(snapshot.docs);
   }
 
+  /// One event by its document id, or null if it no longer exists.
+  Future<Event?> getEvent(String id) async {
+    final snap = await _events.doc(id).get().timeout(const Duration(seconds: 12));
+    final data = snap.data();
+    return (snap.exists && data != null) ? _toEvent(snap.id, data) : null;
+  }
+
+  /// Live updates for one event (for example its RSVP count), or null if it
+  /// doesn't exist in Firestore.
+  Stream<Event?> watchEvent(String id) {
+    return _events.doc(id).snapshots().map((snap) {
+      final data = snap.data();
+      return (snap.exists && data != null) ? _toEvent(snap.id, data) : null;
+    });
+  }
+
   /// Live updates: emits a new list whenever the collection changes.
   Stream<List<Event>> watchEvents() {
     return _events.snapshots().map((snapshot) => _parse(snapshot.docs));

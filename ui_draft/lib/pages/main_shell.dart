@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../app_theme.dart';
+import '../services/notifications_store.dart';
 
 class MainShell extends StatelessWidget {
   final Widget child;
@@ -58,10 +59,17 @@ class MainShell extends StatelessWidget {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(
-                            isActive ? tab.activeIcon : tab.icon,
-                            size: 22,
-                            color: isActive ? AppColors.forest : AppColors.inkMuted,
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Icon(
+                                isActive ? tab.activeIcon : tab.icon,
+                                size: 22,
+                                color: isActive ? AppColors.forest : AppColors.inkMuted,
+                              ),
+                              if (tab.path == '/profile')
+                                const Positioned(top: -1, right: -3, child: _UpdatesDot()),
+                            ],
                           ),
                           const SizedBox(height: 3),
                           Text(
@@ -93,6 +101,34 @@ class MainShell extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Red dot on the You tab while there are unseen updates (an event starting
+/// soon, or new RSVPs to an event the user hosts).
+class _UpdatesDot extends StatelessWidget {
+  const _UpdatesDot();
+
+  @override
+  Widget build(BuildContext context) {
+    final store = NotificationsStore.instance;
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => !store.hasUnseen
+          ? const SizedBox.shrink()
+          : Semantics(
+              label: 'New updates',
+              child: Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: AppColors.alert,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppColors.canvas, width: 1.5),
+                ),
+              ),
+            ),
     );
   }
 }

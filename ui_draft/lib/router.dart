@@ -9,6 +9,7 @@ import 'pages/explore_page.dart';
 import 'pages/create_event_page.dart';
 import 'pages/saved_page.dart';
 import 'pages/profile_page.dart';
+import 'pages/plans_page.dart';
 import 'pages/wireframes_page.dart';
 import 'pages/event_details_page.dart';
 import 'models/events.dart';
@@ -54,7 +55,14 @@ final router = GoRouter(
         GoRoute(path: '/create', builder: (context, state) => const CreateEventPage()),
         GoRoute(path: '/signin', builder: (context, state) => const SignInPage()),
         GoRoute(path: '/saved', builder: (context, state) => const SavedPage()),
-        GoRoute(path: '/profile', builder: (context, state) => const ProfilePage()),
+        GoRoute(
+          path: '/profile',
+          builder: (context, state) => const ProfilePage(),
+          routes: [
+            // Events the user RSVP'd to: context.push('/profile/plans')
+            GoRoute(path: 'plans', builder: (context, state) => const PlansPage()),
+          ],
+        ),
       ],
     ),
   ],

@@ -54,14 +54,14 @@ class RsvpService {
 
   /// Document ids can't contain "/", so event ids are cleaned the same way
   /// everywhere (stored, looked up, and checked by the security rules).
-  static String _cleanEventId(String id) => id.replaceAll('/', '_');
+  static String cleanEventId(String id) => id.replaceAll('/', '_');
 
   String? get _uid {
     final u = AuthService.instance.currentUser;
     return (u == null || u.isAnonymous) ? null : u.uid;
   }
 
-  String _docId(String uid, Event e) => '${uid}_${_cleanEventId(e.id)}';
+  String _docId(String uid, Event e) => '${uid}_${cleanEventId(e.id)}';
 
   /// Emits the user's RSVP for this event, or null if they haven't RSVP'd.
   Stream<Rsvp?> watch(Event event) {
@@ -104,12 +104,13 @@ class RsvpService {
   Future<void> rsvp(Event event, {OrganizerDetails? details}) async {
     final uid = _uid;
     if (uid == null) throw StateError('Sign in required');
+    if (event.hasStarted) throw const RsvpClosedException();
 
     final hosted = rsvpModeFor(event) == RsvpMode.hosted;
     final share = details != null;
     final data = <String, dynamic>{
       'uid': uid,
-      'eventId': _cleanEventId(event.id),
+      'eventId': cleanEventId(event.id),
       'eventTitle': event.title,
       'categoryId': event.categoryId,
       'source': hosted ? 'hosted' : eventSource(event),
@@ -135,36 +136,36 @@ class RsvpService {
       },
     };
 
+    // Every RSVP bumps the event's public count in the same transaction. The
+    // security rules only let the count go up by one when this user's RSVP is
+    // created alongside it, so nobody can inflate it. For hosted events the
+    // capacity is checked here too, so two people can't take the last spot.
     final rsvpRef = _col.doc(_docId(uid, event));
-    if (!hosted) {
-      // Offline, Firestore writes wait forever; fail so the user is told.
-      await rsvpRef.set(data).timeout(_timeout);
-      return;
-    }
-
-    // Hosted: check capacity and bump the count in the same transaction, so
-    // two people can't both take the last spot. The security rules only let
-    // the count go up by one when this RSVP is created alongside it.
-    final eventRef = _events.doc(event.id);
+    final eventRef = _events.doc(cleanEventId(event.id));
     await FirebaseFirestore.instance.runTransaction((tx) async {
       final existing = await tx.get(rsvpRef);
       if (existing.exists) return; // already going; nothing to do
 
       final snap = await tx.get(eventRef);
       final e = snap.data();
-      final hostUid = e?['hostUid'];
-      if (e == null || hostUid is! String || e['rsvpRequired'] != true) {
-        throw const RsvpClosedException();
-      }
+      if (e == null) throw const RsvpClosedException(); // event was removed
       final count = (e['rsvpCount'] as num?)?.toInt() ?? 0;
-      final capacity = (e['capacity'] as num?)?.toInt();
-      if (capacity != null && capacity > 0 && count >= capacity) {
-        throw const RsvpFullException();
-      }
 
-      tx.set(rsvpRef, {...data, 'hostUid': hostUid});
+      if (hosted) {
+        final hostUid = e['hostUid'];
+        if (hostUid is! String || e['rsvpRequired'] != true) {
+          throw const RsvpClosedException();
+        }
+        final capacity = (e['capacity'] as num?)?.toInt();
+        if (capacity != null && capacity > 0 && count >= capacity) {
+          throw const RsvpFullException();
+        }
+        tx.set(rsvpRef, {...data, 'hostUid': hostUid});
+      } else {
+        tx.set(rsvpRef, data);
+      }
       tx.update(eventRef, {'rsvpCount': count + 1});
-    }).timeout(_timeout);
+    }).timeout(_timeout); // offline, a transaction would otherwise wait forever
   }
 
   /// Removes the user's RSVP. If details were already sent to an organizer,
@@ -176,20 +177,25 @@ class RsvpService {
     await _cancelDoc(_col.doc(_docId(uid, event)));
   }
 
-  /// Deletes one RSVP, and gives its spot back if it was for a hosted event.
+  /// Same as [cancel], for screens that only have the RSVP (like Your plans),
+  /// not the full event.
+  Future<void> cancelRsvp(Rsvp rsvp) async {
+    final uid = _uid;
+    if (uid == null) throw StateError('Sign in required');
+    await _cancelDoc(_col.doc('${uid}_${rsvp.eventId}'));
+  }
+
+  /// Deletes one RSVP and takes it off the event's count (which also gives a
+  /// hosted event's spot back).
   Future<void> _cancelDoc(DocumentReference<Map<String, dynamic>> rsvpRef) async {
     await FirebaseFirestore.instance.runTransaction((tx) async {
       final snap = await tx.get(rsvpRef);
       final d = snap.data();
       if (d == null) return;
-      final hostUid = d['hostUid'];
-      DocumentSnapshot<Map<String, dynamic>>? eventSnap;
-      if (hostUid is String) {
-        eventSnap = await tx.get(_events.doc(d['eventId'] as String));
-      }
+      final eventSnap = await tx.get(_events.doc(d['eventId'] as String));
       tx.delete(rsvpRef);
-      final count = (eventSnap?.data()?['rsvpCount'] as num?)?.toInt() ?? 0;
-      if (eventSnap != null && eventSnap.exists && count > 0) {
+      final count = (eventSnap.data()?['rsvpCount'] as num?)?.toInt() ?? 0;
+      if (eventSnap.exists && count > 0) {
         tx.update(eventSnap.reference, {'rsvpCount': count - 1});
       }
     }).timeout(_timeout);
@@ -203,7 +209,7 @@ class RsvpService {
     if (uid == null) return Stream.value(const []);
     return _col
         .where('hostUid', isEqualTo: uid)
-        .where('eventId', isEqualTo: _cleanEventId(eventId))
+        .where('eventId', isEqualTo: cleanEventId(eventId))
         .snapshots()
         .map((snap) {
       final items = <Attendee>[];
@@ -234,6 +240,22 @@ class RsvpService {
     });
   }
 
+  /// Every RSVP to any event the signed-in user hosts (not counting their
+  /// own), with only what notifications need. No contact details are read.
+  Stream<List<({String eventId, String eventTitle, DateTime? createdAt})>> watchMyGuests() {
+    final uid = _uid;
+    if (uid == null) return Stream.value(const []);
+    return _col.where('hostUid', isEqualTo: uid).snapshots().map((snap) => [
+          for (final doc in snap.docs)
+            if (doc.data()['uid'] != uid && doc.data()['eventId'] is String)
+              (
+                eventId: doc.data()['eventId'] as String,
+                eventTitle: doc.data()['eventTitle'] as String? ?? 'Your event',
+                createdAt: (doc.data()['createdAt'] as Timestamp?)?.toDate(),
+              ),
+        ]);
+  }
+
   /// For a host deleting their account: deletes everyone's RSVPs to the
   /// events they host, and turns off in-app RSVPs on those events so nobody
   /// signs up for a host who can no longer read the list.
@@ -262,23 +284,11 @@ class RsvpService {
   Future<void> deleteAllMine() async {
     final uid = _uid;
     if (uid == null) return;
-    final db = FirebaseFirestore.instance;
     final snap = await _col.where('uid', isEqualTo: uid).get().timeout(const Duration(seconds: 15));
 
-    // RSVPs to hosted events give their spot back, one transaction each.
-    final hosted = snap.docs.where((d) => d.data()['hostUid'] is String).toList();
-    for (final doc in hosted) {
+    // One transaction each, so every event's count goes back down.
+    for (final doc in snap.docs) {
       await _cancelDoc(doc.reference);
-    }
-    final plain = snap.docs.where((d) => d.data()['hostUid'] is! String).toList();
-
-    const chunk = 400; // Firestore batches hold up to 500 writes
-    for (var i = 0; i < plain.length; i += chunk) {
-      final batch = db.batch();
-      for (final doc in plain.skip(i).take(chunk)) {
-        batch.delete(doc.reference);
-      }
-      await batch.commit().timeout(const Duration(seconds: 15));
     }
   }
 

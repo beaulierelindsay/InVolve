@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../app_theme.dart';
 import '../models/rsvp.dart';
+import '../services/notifications_store.dart';
 import '../services/rsvp_service.dart';
 
 /// The host's guest list for an event they host through InVolve.
@@ -38,6 +39,10 @@ class _AttendeesPageState extends State<AttendeesPage> {
           }
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final people = snap.data!;
+          // Everyone on the list has now been seen, so clear this event's
+          // "new RSVPs" update (after the frame, not during build).
+          WidgetsBinding.instance.addPostFrameCallback(
+              (_) => NotificationsStore.instance.markGuestsSeen(widget.eventId));
           return ListView(
             padding: const EdgeInsets.fromLTRB(20, 20, 20, 100),
             children: [

@@ -74,6 +74,9 @@ class Event {
   /// True when a capacity is set and every spot is taken.
   bool get isFull => capacity != null && rsvpCount >= capacity!;
 
+  /// True once the event has begun, so RSVPs are closed.
+  bool get hasStarted => eventHasStarted(startsAt);
+
   // Display info comes from the category model, never duplicated on the event.
   EngagementCategory get category => categoryById(categoryId);
 
@@ -118,6 +121,20 @@ class Event {
     );
   }
 }
+
+/// True once [startsAt] has passed. Null (no date) never counts as started.
+///
+/// A start of exactly midnight usually means only the day is known (for
+/// example a Legistar meeting with no time listed). Those count as started
+/// only once that day is over, so people can still RSVP on the day itself.
+bool eventHasStarted(DateTime? startsAt, {DateTime? now}) {
+  if (startsAt == null) return false;
+  final cutoff = hasTimeOfDay(startsAt) ? startsAt : DateTime(startsAt.year, startsAt.month, startsAt.day + 1);
+  return !(now ?? DateTime.now()).isBefore(cutoff);
+}
+
+/// True when [startsAt] has a real time of day, not just a date.
+bool hasTimeOfDay(DateTime d) => !(d.hour == 0 && d.minute == 0 && d.second == 0);
 
 /// Legistar sends the date and a separate "h:mm AM" string.
 DateTime _combine(DateTime day, String? time) {

@@ -57,6 +57,19 @@ String? rsvpNoteFor(Event event) {
   return "This saves your plans in InVolve. It doesn't register you with the organizer.";
 }
 
+/// Fewest RSVPs before an event shows its count. Below this nothing is shown,
+/// so a tiny number ("1 going") can't hint at who is going, and a quiet event
+/// doesn't look empty.
+const int kRsvpCountMinToShow = 5;
+
+/// "12 going" for event cards and the details page, or null while the count
+/// is below [kRsvpCountMinToShow].
+String? rsvpCountLabel(Event event) {
+  final n = event.rsvpCount;
+  if (n < kRsvpCountMinToShow) return null;
+  return eventSource(event) == 'legistar' ? '$n plan to attend' : '$n going';
+}
+
 /// One of the signed-in user's RSVPs.
 class Rsvp {
   final String eventId;
@@ -85,6 +98,9 @@ class Rsvp {
     required this.forwardStatus,
     this.hostUid,
   });
+
+  /// True once the event has begun. Uses the start time saved with the RSVP.
+  bool get hasStarted => eventHasStarted(startsAt);
 }
 
 /// One person's RSVP to an event the signed-in user hosts, as shown on the
