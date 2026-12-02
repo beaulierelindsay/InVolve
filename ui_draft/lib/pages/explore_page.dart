@@ -12,20 +12,12 @@ import '../services/location_service.dart';
 import '../services/preferences_store.dart';
 import '../services/saved_events_store.dart';
 import '../utils/coordinates.dart';
-import '../utils/distance.dart';
+import '../utils/map_markers.dart';
+import '../utils/nearby_stats.dart';
 
 const _nycCenter = LatLng(40.7128, -74.0060);
 const _nycZoom = 10.5;
 const _nearUserZoom = 12.5;
-// Events farther than this from the user are left off the map.
-const _nearbyRadiusMiles = 25.0;
-
-const _userDotColor = '#757575'; // gray
-const _otherEventColor = '#5B3A8C'; // purple: nearby, not for you
-const _forYouColor = '#1B4D3E'; // forest green: matches your interests
-const _goingColor = '#1A5C8C'; // blue: saved by you
-
-enum _Kind { other, forYou, going }
 
 class ExplorePage extends StatefulWidget {
   const ExplorePage({super.key});
@@ -85,33 +77,11 @@ class _ExplorePageState extends State<ExplorePage> {
 
   /// All events with coordinates that are near the user (or all of them when
   /// the user's location is unknown).
-  List<Event> get _mappableEvents {
-    final lat = LocationService.instance.latitude;
-    final lng = LocationService.instance.longitude;
-    final hasUser = hasValidCoordinates(lat, lng);
-    return _events
-        .where((e) => hasValidCoordinates(e.latitude, e.longitude))
-        .where((e) =>
-            !hasUser ||
-            distanceInMiles(lat!, lng!, e.latitude!, e.longitude!) <=
-                _nearbyRadiusMiles)
-        .toList();
-  }
-
-  _Kind _kindOf(Event e) {
-    if (SavedEventsStore.instance.isSaved(e.id)) return _Kind.going;
-    final prefs = PreferencesStore.instance.prefs;
-    if (prefs.hasInterests && prefs.categoryIds.contains(e.categoryId)) {
-      return _Kind.forYou;
-    }
-    return _Kind.other;
-  }
-
-  static String _colorFor(_Kind k) => switch (k) {
-        _Kind.going => _goingColor,
-        _Kind.forYou => _forYouColor,
-        _Kind.other => _otherEventColor,
-      };
+  List<Event> get _mappableEvents => nearbyEvents(
+        _events,
+        userLat: LocationService.instance.latitude,
+        userLng: LocationService.instance.longitude,
+      );
 
   void _onPrefsChanged() {
     if (mounted) setState(() {});
@@ -140,8 +110,7 @@ class _ExplorePageState extends State<ExplorePage> {
       do {
         _syncAgain = false;
         // Draw order = stacking order: other, then for-you, then going.
-        final events = _mappableEvents
-          ..sort((a, b) => _kindOf(a).index.compareTo(_kindOf(b).index));
+        final events = inDrawingOrder(_mappableEvents);
         await controller.clearCircles();
         _eventByCircleId.clear();
         if (events.isNotEmpty) {
@@ -151,7 +120,7 @@ class _ExplorePageState extends State<ExplorePage> {
                 CircleOptions(
                   geometry: LatLng(e.latitude!, e.longitude!),
                   circleRadius: 9,
-                  circleColor: _colorFor(_kindOf(e)),
+                  circleColor: markerColor(markerKindOf(e)),
                   circleStrokeColor: '#FFFFFF',
                   circleStrokeWidth: 2.5,
                 ),
@@ -171,7 +140,7 @@ class _ExplorePageState extends State<ExplorePage> {
           await controller.addCircle(CircleOptions(
             geometry: LatLng(lat!, lng!),
             circleRadius: 8,
-            circleColor: _userDotColor,
+            circleColor: userDotColor,
             circleStrokeColor: '#FFFFFF',
             circleStrokeWidth: 3,
           ));
@@ -354,7 +323,7 @@ class _Legend extends StatelessWidget {
       ),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         item(const Color(0xFF757575), 'You'),
-        item(AppColors.blue, 'Saved'),
+        item(AppColors.blue, 'Going'),
         item(AppColors.forest, 'For you'),
         item(AppColors.purple, 'Nearby'),
       ]),

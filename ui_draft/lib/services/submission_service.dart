@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
+import '../models/events.dart';
 import 'auth_service.dart';
 
 /// Did the user organize the event themselves, or find it somewhere else?
@@ -22,6 +23,14 @@ class EventSubmission {
   final DateTime startsAt;
   final bool hasTime; // false = date only
 
+  /// Hosted events only: collect RSVPs in the app, optionally capped, with
+  /// up to [maxRsvpQuestions] short-answer questions for attendees.
+  final bool rsvpRequired;
+  final int? capacity;
+  final List<String> rsvpQuestions;
+
+  static const maxRsvpQuestions = 3;
+
   const EventSubmission({
     required this.type,
     required this.title,
@@ -32,10 +41,18 @@ class EventSubmission {
     required this.url,
     required this.startsAt,
     required this.hasTime,
+    this.rsvpRequired = false,
+    this.capacity,
+    this.rsvpQuestions = const [],
   });
 
   /// Field names match the `events` collection, so an approved submission can
   /// be copied over with only the review fields removed.
+  ///
+  /// When approving a hosted event that has `rsvpRequired: true`, reviewers
+  /// must (1) create the event document with the SAME id as the submission,
+  /// (2) copy `submitterUid` into a `hostUid` field, and (3) set
+  /// `rsvpCount: 0`. The host's attendee list looks the event up by that id.
   Map<String, dynamic> toFirestore(String submitterUid) => {
         'title': title,
         'categoryId': categoryId,
@@ -45,6 +62,11 @@ class EventSubmission {
         'url': url,
         'startsAt': Timestamp.fromDate(startsAt),
         'hasTime': hasTime,
+        if (type == SubmissionType.hosted && rsvpRequired) ...{
+          'rsvpRequired': true,
+          if (capacity != null) 'capacity': capacity,
+          'rsvpQuestions': rsvpQuestions,
+        },
         'submissionType': type.name,
         'submitterUid': submitterUid,
         'status': SubmissionStatus.pending.name,
@@ -59,13 +81,36 @@ class MySubmission {
   final String categoryId;
   final DateTime submittedAt;
   final SubmissionStatus status;
+
+  /// True for a hosted event that collects RSVPs in the app. Once approved,
+  /// the host can open its attendee list.
+  final bool collectsRsvps;
+
+  /// When the event itself happens; null if the submission has no readable date.
+  final DateTime? startsAt;
+
+  /// False when only the day is known (no time of day).
+  final bool hasTime;
+
   const MySubmission({
     required this.id,
     required this.title,
     required this.categoryId,
     required this.submittedAt,
     required this.status,
+    this.collectsRsvps = false,
+    this.startsAt,
+    this.hasTime = true,
   });
+
+  /// True once the event has started (date-only events: once that day is over).
+  bool hasPassed({DateTime? now}) => eventHasStarted(startsAt, now: now);
+
+  /// The event's date for display, e.g. 'Thu, Sep 24 · 7:00 PM'; null if unknown.
+  String? get dateLabel {
+    final d = startsAt;
+    return d == null ? null : formatEventDate(d, hasTime: hasTime && hasTimeOfDay(d));
+  }
 }
 
 class SubmissionService {
@@ -135,6 +180,9 @@ class SubmissionService {
               (s) => s.name == d['status'],
               orElse: () => SubmissionStatus.pending,
             ),
+            collectsRsvps: d['submissionType'] == SubmissionType.hosted.name && d['rsvpRequired'] == true,
+            startsAt: (d['startsAt'] as Timestamp?)?.toDate(),
+            hasTime: d['hasTime'] as bool? ?? true,
           ));
         } catch (err) {
           debugPrint('SubmissionService: skipping unreadable submission ${doc.id} ($err)');

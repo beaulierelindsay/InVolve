@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +8,12 @@ import '../app_theme.dart';
 import '../services/auth_service.dart';
 import '../services/preferences_store.dart';
 import '../services/location_service.dart';
+import '../models/category.dart';
+import '../models/events.dart';
+import '../services/event_service.dart';
+import '../utils/coordinates.dart';
+import '../utils/nearby_stats.dart';
+import '../widgets/nearby_map_preview.dart';
 
 class WelcomePage extends StatefulWidget {
   const WelcomePage({super.key});
@@ -20,6 +28,23 @@ class _WelcomePageState extends State<WelcomePage> {
   bool _locationSet = false;
   bool _locating = false;
   String? _locationError;
+
+  // Live events for the "What's happening nearby" tiles. Null until the
+  // first snapshot arrives (or if it fails), so the tiles show a dash
+  // rather than a misleading 0.
+  StreamSubscription<List<Event>>? _eventsSub;
+  List<Event>? _events;
+
+  @override
+  void initState() {
+    super.initState();
+    _eventsSub = EventService().watchEvents().listen(
+      (events) {
+        if (mounted) setState(() => _events = events);
+      },
+      onError: (Object err) => debugPrint('WelcomePage: could not load events ($err)'),
+    );
+  }
 
   String get _greeting {
     final h = DateTime.now().hour;
@@ -75,6 +100,7 @@ class _WelcomePageState extends State<WelcomePage> {
 
   @override
   void dispose() {
+    _eventsSub?.cancel();
     _locationController.dispose();
     super.dispose();
   }
@@ -260,70 +286,11 @@ class _WelcomePageState extends State<WelcomePage> {
 
               const SizedBox(height: 24),
 
-              // Map placeholder
-              ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  height: 240,
-                  decoration: BoxDecoration(
-                    color: AppColors.forestLight,
-                    border: Border.all(color: AppColors.border),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Stack(
-                    children: [
-                      // Grid background
-                      CustomPaint(
-                        size: const Size(double.infinity, 240),
-                        painter: _MapGridPainter(),
-                      ),
-                      // Pin + label
-                      Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 52,
-                              height: 52,
-                              decoration: BoxDecoration(
-                                color: AppColors.forest,
-                                shape: BoxShape.circle,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color:
-                                        AppColors.forest.withValues(alpha: 0.3),
-                                    blurRadius: 12,
-                                    offset: const Offset(0, 4),
-                                  ),
-                                ],
-                              ),
-                              child: const Icon(Icons.location_on,
-                                  color: Colors.white, size: 28),
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              _confirmedLocation.isEmpty
-                                  ? 'Set your neighborhood'
-                                  : _confirmedLocation,
-                              style: GoogleFonts.outfit(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.forest,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Add google_maps_flutter API key to enable live map',
-                              style: GoogleFonts.outfit(
-                                  fontSize: 10, color: AppColors.inkMuted),
-                              textAlign: TextAlign.center,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              // Live map preview; tapping it opens Explore.
+              NearbyMapPreview(
+                events: _events,
+                locationLabel: _confirmedLocation,
+                onTap: () => context.go('/explore'),
               ),
 
               const SizedBox(height: 16),
@@ -433,25 +400,7 @@ class _WelcomePageState extends State<WelcomePage> {
                 ),
               ),
               const SizedBox(height: 10),
-              Row(
-                children: [
-                  _StatTile(
-                      count: '12',
-                      label: 'Events\nthis week',
-                      color: AppColors.forest),
-                  const SizedBox(width: 8),
-                  _StatTile(
-                      count: '5',
-                      label: 'Volunteer\nshifts',
-                      color: AppColors.amber),
-                  const SizedBox(width: 8),
-                  _StatTile(
-                      count: '3',
-                      label: 'Civic\nmeetings',
-                      color: const Color(0xFF5B3A8C)),
-                ],
-              ),
-
+              _NearbyStatsRow(events: _events),
               const SizedBox(height: 24),
 
               // Primary action depends on who is here and what is already set up
@@ -504,6 +453,73 @@ class _WelcomePageState extends State<WelcomePage> {
   }
 }
 
+/// Nearby tiles plus a caption saying what they count: a total for the
+/// week, then one tile per category in the user's interests (Volunteer and
+/// Civic when none are picked). Uses the same "nearby" rule as the Explore
+/// map. Rebuilds when interests change, and on every page rebuild, so it
+/// also picks up a newly set location.
+class _NearbyStatsRow extends StatelessWidget {
+  final List<Event>? events;
+  const _NearbyStatsRow({required this.events});
+
+  static const _defaultCategories = [CategoryIds.directService, CategoryIds.civic];
+  static const _perRow = 3;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: PreferencesStore.instance,
+      builder: (context, _) {
+        final lat = LocationService.instance.latitude;
+        final lng = LocationService.instance.longitude;
+        final list = events;
+        final stats = list == null ? null : NearbyStats.from(list, userLat: lat, userLng: lng);
+        String show(int? n) => n?.toString() ?? '–';
+
+        // In the app's usual category order, not the order they were picked.
+        final chosen = PreferencesStore.instance.prefs.categoryIds;
+        final categories = chosen.isEmpty
+            ? _defaultCategories.map(categoryById).toList()
+            : allCategories.where((c) => chosen.contains(c.id)).toList();
+
+        final tiles = <Widget>[
+          _StatTile(count: show(stats?.thisWeek), label: 'Events\nthis week', color: AppColors.ink),
+          for (final c in categories)
+            _StatTile(count: show(stats?.inCategory(c.id)), label: '${c.shortLabel}\nevents', color: c.color),
+        ];
+
+        final area = hasValidCoordinates(lat, lng)
+            ? 'Within ${nearbyRadiusMiles.round()} mi of you'
+            : 'All areas · set your location to narrow it down';
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var i = 0; i < tiles.length; i += _perRow) ...[
+              if (i > 0) const SizedBox(height: 8),
+              Row(
+                children: [
+                  for (var j = i; j < i + _perRow; j++) ...[
+                    if (j > i) const SizedBox(width: 8),
+                    // Empty slots keep tiles in a short last row the same width.
+                    j < tiles.length ? tiles[j] : const Expanded(child: SizedBox()),
+                  ],
+                ],
+              ),
+            ],
+            const SizedBox(height: 6),
+            Text(
+                chosen.isEmpty
+                    ? 'Next 7 days · $area · pick interests to choose these'
+                    : 'Next 7 days · $area · based on your interests',
+                style: GoogleFonts.outfit(fontSize: 11, color: AppColors.inkMuted)),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class _StatTile extends StatelessWidget {
   final String count;
   final String label;
@@ -540,38 +556,4 @@ class _StatTile extends StatelessWidget {
       ),
     );
   }
-}
-
-class _MapGridPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = const Color(0xFF1B4D3E).withValues(alpha: 0.12)
-      ..strokeWidth = 0.8;
-
-    // Horizontal lines
-    for (int i = 0; i < 8; i++) {
-      final y = i * size.height / 7;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
-    }
-    // Vertical lines
-    for (int i = 0; i < 12; i++) {
-      final x = i * size.width / 11;
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
-    }
-
-    final blockPaint = Paint()
-      ..color = const Color(0xFF1B4D3E).withValues(alpha: 0.18);
-    final rr = const Radius.circular(4);
-    canvas.drawRRect(RRect.fromLTRBR(60, 40, 150, 90, rr), blockPaint);
-    canvas.drawRRect(RRect.fromLTRBR(170, 35, 270, 65, rr),
-        blockPaint..color = const Color(0xFF1B4D3E).withValues(alpha: 0.12));
-    canvas.drawRRect(RRect.fromLTRBR(60, 105, 130, 185, rr),
-        blockPaint..color = const Color(0xFF1B4D3E).withValues(alpha: 0.15));
-    canvas.drawRRect(RRect.fromLTRBR(145, 85, 265, 145, rr),
-        blockPaint..color = const Color(0xFF1B4D3E).withValues(alpha: 0.10));
-  }
-
-  @override
-  bool shouldRepaint(_) => false;
 }

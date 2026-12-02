@@ -8,7 +8,9 @@ import '../models/events.dart';
 ///
 /// Accepted document fields (all optional except a recognizable category):
 ///   title, categoryId (or legacy `category`), date (String or Timestamp),
-///   startsAt (Timestamp), location, description, org, action, spots
+///   startsAt (Timestamp), location, description, org, action, spots,
+///   and for events hosted through InVolve: hostUid, rsvpRequired, capacity,
+///   rsvpCount, rsvpQuestions
 class EventService {
   final CollectionReference<Map<String, dynamic>> _events =
       FirebaseFirestore.instance.collection('events');
@@ -17,6 +19,22 @@ class EventService {
   Future<List<Event>> getEvents() async {
     final snapshot = await _events.get();
     return _parse(snapshot.docs);
+  }
+
+  /// One event by its document id, or null if it no longer exists.
+  Future<Event?> getEvent(String id) async {
+    final snap = await _events.doc(id).get().timeout(const Duration(seconds: 12));
+    final data = snap.data();
+    return (snap.exists && data != null) ? _toEvent(snap.id, data) : null;
+  }
+
+  /// Live updates for one event (for example its RSVP count), or null if it
+  /// doesn't exist in Firestore.
+  Stream<Event?> watchEvent(String id) {
+    return _events.doc(id).snapshots().map((snap) {
+      final data = snap.data();
+      return (snap.exists && data != null) ? _toEvent(snap.id, data) : null;
+    });
   }
 
   /// Live updates: emits a new list whenever the collection changes.
@@ -55,7 +73,7 @@ class EventService {
     final startsAt = _asDateTime(d['startsAt'] ?? d['date']);
     final date = d['date'] is String
         ? d['date'] as String
-        : (startsAt != null ? formatEventDate(startsAt, hasTime: true) : '');
+        : (startsAt != null ? formatEventDate(startsAt, hasTime: d['hasTime'] != false) : '');
 
     final title = d['title']?.toString() ?? '';
 
@@ -74,6 +92,20 @@ class EventService {
       latitude: d['latitude'] is num ? (d['latitude'] as num).toDouble() : null,
       longitude:
           d['longitude'] is num ? (d['longitude'] as num).toDouble() : null,
+      hostUid: d['hostUid'] is String && (d['hostUid'] as String).isNotEmpty
+          ? d['hostUid'] as String
+          : null,
+      rsvpRequired: d['rsvpRequired'] == true,
+      capacity: d['capacity'] is num && (d['capacity'] as num) > 0
+          ? (d['capacity'] as num).toInt()
+          : null,
+      rsvpCount: d['rsvpCount'] is num ? (d['rsvpCount'] as num).toInt() : 0,
+      rsvpQuestions: d['rsvpQuestions'] is List
+          ? [
+              for (final q in d['rsvpQuestions'] as List)
+                if (q is String && q.trim().isNotEmpty) q.trim()
+            ]
+          : const [],
     );
   }
 

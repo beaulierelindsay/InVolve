@@ -6,12 +6,16 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../app_theme.dart';
 import '../models/category.dart';
-import '../models/rsvp.dart';
+import '../router.dart';
 import '../services/auth_service.dart';
+import '../services/my_rsvps_store.dart';
+import '../services/notifications_store.dart';
 import '../services/preferences_store.dart';
+import '../services/reminder_service.dart';
 import '../services/rsvp_service.dart';
 import '../services/saved_events_store.dart';
 import '../services/submission_service.dart';
+import 'attendees_page.dart';
 
 /// Profile tab. Shows a guest view when nobody is signed in, and the real
 /// account (name, email, member-since, submissions) when someone is.
@@ -141,6 +145,9 @@ class _ProfileView extends StatelessWidget {
                   const SizedBox(height: 14),
                 ],
 
+                // What the red dot on the You tab is about (hidden when empty).
+                if (signedIn) const _UpdatesCard(),
+
                 // Real numbers only: nothing here is made up.
                 _StatsRow(
                   key: ValueKey(user?.uid),
@@ -152,6 +159,12 @@ class _ProfileView extends StatelessWidget {
                 // Account (signed in) or invitation (guest)
                 if (signedIn) _accountCard(context) else _guestCard(context),
                 const SizedBox(height: 12),
+
+                // Guest lists for events this user hosts (hidden when none).
+                if (signedIn) _HostingCard(key: ValueKey('hosting-${user?.uid}')),
+
+                // Phone reminders (hidden where they aren't supported).
+                if (signedIn) const _RemindersCard(),
 
                 // Interests
                 Container(
@@ -316,6 +329,325 @@ class _ProfileView extends StatelessWidget {
   }
 }
 
+/// Unseen updates: events the user is going to that start soon, and new
+/// RSVPs to events they host. Each row opens the screen that clears it.
+class _UpdatesCard extends StatelessWidget {
+  const _UpdatesCard();
+
+  void _open(BuildContext context, AppUpdate u) {
+    switch (u.kind) {
+      case UpdateKind.startingSoon:
+        context.push('/profile/plans'); // Your plans marks these as seen
+      case UpdateKind.newGuests:
+        Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => AttendeesPage(eventId: u.eventId, title: u.title),
+        ));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = NotificationsStore.instance;
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final items = store.items;
+        if (items.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: Material(
+            color: AppColors.canvas,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: BorderSide(color: AppColors.border),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 8, 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(color: AppColors.alert, shape: BoxShape.circle),
+                      ),
+                      const SizedBox(width: 8),
+                      Text('UPDATES',
+                          style: GoogleFonts.outfit(
+                              fontSize: 10, fontWeight: FontWeight.w600, letterSpacing: 1.2, color: AppColors.inkMuted)),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: store.markAllSeen,
+                        child: Text('Mark all read',
+                            style: GoogleFonts.outfit(
+                                fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.forest)),
+                      ),
+                    ],
+                  ),
+                  for (final u in items)
+                    InkWell(
+                      onTap: () => _open(context, u),
+                      borderRadius: BorderRadius.circular(12),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(0, 8, 8, 8),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                color: u.kind == UpdateKind.startingSoon ? AppColors.amberLight : AppColors.forestLight,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(
+                                u.kind == UpdateKind.startingSoon ? Icons.schedule : Icons.person_add_alt,
+                                size: 17,
+                                color: u.kind == UpdateKind.startingSoon ? AppColors.amber : AppColors.forest,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(u.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.outfit(
+                                          fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.ink)),
+                                  const SizedBox(height: 2),
+                                  Text(u.message,
+                                      style: GoogleFonts.outfit(fontSize: 12, color: AppColors.inkMid)),
+                                ],
+                              ),
+                            ),
+                            Icon(Icons.chevron_right, size: 18, color: AppColors.inkMuted),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Turns phone reminders for the user's plans on or off. The switch is on only
+/// when reminders will really appear, so it's off if the phone blocks them.
+class _RemindersCard extends StatelessWidget {
+  const _RemindersCard();
+
+  Future<void> _change(BuildContext context, bool on) async {
+    final reminders = ReminderService.instance;
+    final messenger = ScaffoldMessenger.of(context);
+    if (!on) return reminders.turnOff();
+    if (await reminders.turnOn()) return;
+    messenger.showSnackBar(SnackBar(
+      content: const Text("Notifications are off for InVolve in your phone's settings."),
+      action: SnackBarAction(label: 'Settings', onPressed: reminders.openPhoneSettings),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reminders = ReminderService.instance;
+    return ListenableBuilder(
+      listenable: reminders,
+      builder: (context, _) {
+        if (!reminders.isReady) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Material(
+            color: AppColors.canvas,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: BorderSide(color: AppColors.border),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: SwitchListTile(
+              contentPadding: const EdgeInsets.fromLTRB(18, 6, 12, 6),
+              activeTrackColor: AppColors.forest,
+              title: Text('Event reminders',
+                  style: GoogleFonts.outfit(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.ink)),
+              subtitle: Text('The day before and an hour before. If there\'s no start time, 9 AM that day.',
+                  style: GoogleFonts.outfit(fontSize: 12, height: 1.4, color: AppColors.inkMuted)),
+              value: reminders.isOn,
+              onChanged: (on) => _change(context, on),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// "Events you're hosting": approved hosted events that collect RSVPs in the
+/// app. Upcoming events come first (soonest first); events that have already
+/// happened are listed under "Past", dimmed and tagged "Ended". Tapping a row
+/// opens the event's details; "Guest list" opens its attendees. Renders
+/// nothing when there are none.
+class _HostingCard extends StatefulWidget {
+  const _HostingCard({super.key});
+
+  @override
+  State<_HostingCard> createState() => _HostingCardState();
+}
+
+class _HostingCardState extends State<_HostingCard> {
+  // Created once so rebuilds don't restart the Firestore listener.
+  late final Stream<List<MySubmission>> _stream = SubmissionService.instance.watchMine();
+
+  static final _farFuture = DateTime(9999);
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<MySubmission>>(
+      stream: _stream,
+      builder: (context, snap) {
+        final hosting = (snap.data ?? const <MySubmission>[])
+            .where((s) => s.collectsRsvps && s.status == SubmissionStatus.approved)
+            .toList();
+        if (hosting.isEmpty) return const SizedBox.shrink();
+
+        final now = DateTime.now();
+        final upcoming = hosting.where((s) => !s.hasPassed(now: now)).toList()
+          // Soonest first; undated events last.
+          ..sort((a, b) => (a.startsAt ?? _farFuture).compareTo(b.startsAt ?? _farFuture));
+        final past = hosting.where((s) => s.hasPassed(now: now)).toList()
+          // Most recent first.
+          ..sort((a, b) => b.startsAt!.compareTo(a.startsAt!));
+
+        final label = GoogleFonts.outfit(
+            fontSize: 10, fontWeight: FontWeight.w600, letterSpacing: 1.2, color: AppColors.inkMuted);
+
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          // A Material (not a colored Container) so the rows' ink splashes show.
+          child: Material(
+            color: AppColors.canvas,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: BorderSide(color: AppColors.border),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(upcoming.isEmpty ? "EVENTS YOU'VE HOSTED" : "EVENTS YOU'RE HOSTING", style: label),
+                  const SizedBox(height: 4),
+                  for (final s in upcoming) _HostedEventRow(submission: s, passed: false),
+                  if (past.isNotEmpty && upcoming.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Divider(height: 1, color: AppColors.border),
+                    const SizedBox(height: 12),
+                    Text('PAST', style: label),
+                    const SizedBox(height: 4),
+                  ],
+                  for (final s in past) _HostedEventRow(submission: s, passed: true),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// One event in [_HostingCard]. Past events are dimmed and tagged "Ended".
+class _HostedEventRow extends StatelessWidget {
+  final MySubmission submission;
+  final bool passed;
+  const _HostedEventRow({required this.submission, required this.passed});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = submission;
+    final date = s.dateLabel;
+    return InkWell(
+      // Approved hosted events share the submission's id in `events`.
+      onTap: () => context.push(eventLocation(s.id)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(s.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.outfit(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: passed ? AppColors.inkMid : AppColors.ink)),
+                  if (date != null || passed) ...[
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        if (passed) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppColors.ground,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: AppColors.border),
+                            ),
+                            child: Text('Ended',
+                                style: GoogleFonts.outfit(
+                                    fontSize: 10, fontWeight: FontWeight.w600, color: AppColors.inkMuted)),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        if (date != null)
+                          Flexible(
+                            child: Text(date,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.outfit(fontSize: 12, color: AppColors.inkMuted)),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => AttendeesPage(eventId: s.id, title: s.title),
+              )),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.forest,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 36),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Guest list', style: GoogleFonts.outfit(fontSize: 12, fontWeight: FontWeight.w600)),
+                  const Icon(Icons.chevron_right, size: 18),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Guests see saved events and interests. Signed-in users see saved,
 /// submitted, and approved events.
 class _StatsRow extends StatefulWidget {
@@ -331,25 +663,39 @@ class _StatsRowState extends State<_StatsRow> {
   // Created once so rebuilds don't restart the Firestore listener.
   late final Stream<List<MySubmission>>? _submissions =
       widget.signedIn ? SubmissionService.instance.watchMine() : null;
-  late final Stream<List<Rsvp>>? _rsvps =
-      widget.signedIn ? RsvpService.instance.watchMine() : null;
 
-  Widget _tile(String value, String label) => Expanded(
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
-          decoration: BoxDecoration(
-            color: AppColors.canvas,
+  /// A stat tile. With [onTap] it opens a list and shows a small chevron.
+  Widget _tile(String value, String label, {VoidCallback? onTap}) => Expanded(
+        child: Material(
+          color: AppColors.canvas,
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppColors.border),
+            side: BorderSide(color: AppColors.border),
           ),
-          child: Column(
-            children: [
-              Text(value, style: GoogleFonts.fraunces(fontSize: 28, fontWeight: FontWeight.w600, color: AppColors.forest)),
-              const SizedBox(height: 4),
-              Text(label,
-                  style: GoogleFonts.outfit(fontSize: 10, color: AppColors.inkMuted, height: 1.3),
-                  textAlign: TextAlign.center),
-            ],
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
+              child: Column(
+                children: [
+                  Text(value,
+                      style: GoogleFonts.fraunces(fontSize: 28, fontWeight: FontWeight.w600, color: AppColors.forest)),
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Flexible(
+                        child: Text(label,
+                            style: GoogleFonts.outfit(fontSize: 10, color: AppColors.inkMuted, height: 1.3),
+                            textAlign: TextAlign.center),
+                      ),
+                      if (onTap != null) Icon(Icons.chevron_right, size: 14, color: AppColors.inkMuted),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       );
@@ -378,15 +724,17 @@ class _StatsRowState extends State<_StatsRow> {
       builder: (context, snap) {
         final items = snap.data ?? const <MySubmission>[];
         final approved = items.where((s) => s.status == SubmissionStatus.approved).length;
-        return StreamBuilder<List<Rsvp>>(
-          stream: _rsvps,
-          builder: (context, rsvpSnap) {
-            final going = rsvpSnap.data?.length ?? 0;
+        return ListenableBuilder(
+          listenable: MyRsvpsStore.instance,
+          builder: (context, _) {
+            // Counts only events that haven't started; past ones are still
+            // listed on Your plans.
+            final going = MyRsvpsStore.instance.upcoming.length;
             return Row(
               children: [
                 saved,
                 const SizedBox(width: 8),
-                _tile('$going', 'Events\ngoing'),
+                _tile('$going', 'Events\ngoing', onTap: () => context.push('/profile/plans')),
                 const SizedBox(width: 8),
                 _tile('${items.length}', 'Events\nsubmitted'),
                 const SizedBox(width: 8),
@@ -790,6 +1138,7 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
       // 2. Remove their data while they're still signed in.
       await SubmissionService.instance.deleteAllMine();
       await RsvpService.instance.deleteAllMine();
+      await RsvpService.instance.closeAllMyHostedEvents();
       // 3. Delete the account itself. This also signs them out.
       await AuthService.instance.deleteAccount();
       if (mounted) Navigator.pop(context, true);
@@ -838,6 +1187,7 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
             Text('\u2022  Your account and sign-in', style: bodyStyle),
             Text('\u2022  Every event submission you sent', style: bodyStyle),
             Text('\u2022  Your RSVPs and plans', style: bodyStyle),
+            Text('\u2022  The guest lists for events you host', style: bodyStyle),
             const SizedBox(height: 8),
             Text(
               'Events you added that were already approved stay in the feed, and they don\'t include your personal details. Saved events and interests live on this device only and are not affected.',
