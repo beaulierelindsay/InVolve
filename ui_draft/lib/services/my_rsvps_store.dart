@@ -25,12 +25,17 @@ class MyRsvpsStore extends ChangeNotifier {
   List<Rsvp> _rsvps = const [];
   Set<String> _ids = const {};
   bool _loaded = false;
+  bool _loadFailed = false;
 
   /// all RSVPs, soonest event first (no-date events last)
   List<Rsvp> get all => _rsvps;
 
   /// false until the first answer from Firestore arrives
   bool get loaded => _loaded;
+
+  /// true when the RSVPs couldn't be loaded, so an empty list doesn't mean
+  /// the user has none
+  bool get loadFailed => _loadFailed;
 
   /// RSVPs for events that haven't started yet (and ones with no date),
   /// soonest first
@@ -54,15 +59,16 @@ class MyRsvpsStore extends ChangeNotifier {
       (items) => _set(items, loaded: true),
       onError: (Object err) {
         debugPrint('MyRsvpsStore: could not load RSVPs ($err)');
-        _set(const [], loaded: true);
+        _set(const [], loaded: true, failed: true);
       },
     );
   }
 
-  void _set(List<Rsvp> items, {required bool loaded}) {
+  void _set(List<Rsvp> items, {required bool loaded, bool failed = false}) {
     _rsvps = items;
     _ids = {for (final r in items) r.eventId};
     _loaded = loaded;
+    _loadFailed = failed;
     notifyListeners();
   }
 }

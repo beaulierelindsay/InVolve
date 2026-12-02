@@ -12,10 +12,14 @@ import 'pages/profile_page.dart';
 import 'pages/plans_page.dart';
 import 'pages/wireframes_page.dart';
 import 'pages/event_details_page.dart';
+import 'pages/event_link_page.dart';
 import 'models/events.dart';
 import 'pages/sign_in_page.dart';
 
 final _shellNavigatorKey = GlobalKey<NavigatorState>();
+
+/// The address of an event's page when only its id is known.
+String eventLocation(String eventId) => '/event/${Uri.encodeComponent(eventId)}';
 
 final router = GoRouter(
   initialLocation: '/welcome',
@@ -50,6 +54,14 @@ final router = GoRouter(
               ),
             ),
           ],
+        ),
+        // An event by id, for reminders: context.push(eventLocation(id))
+        GoRoute(
+          path: '/event/:id',
+          builder: (context, state) {
+            final id = state.pathParameters['id']!;
+            return EventLinkPage(key: ValueKey(id), eventId: id);
+          },
         ),
         GoRoute(path: '/explore', builder: (context, state) => const ExplorePage()),
         GoRoute(path: '/create', builder: (context, state) => const CreateEventPage()),

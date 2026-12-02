@@ -221,7 +221,6 @@ class NotificationsStore extends ChangeNotifier {
 }
 
 /// "Starts in 45 min", "Starts today at 6:00 PM", "Tomorrow" and so on.
-@visibleForTesting
 String startsLabel(DateTime s, DateTime now) {
   final today = DateTime(now.year, now.month, now.day);
   final day = DateTime(s.year, s.month, s.day);

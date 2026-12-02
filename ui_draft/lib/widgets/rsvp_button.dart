@@ -8,6 +8,7 @@ import '../app_theme.dart';
 import '../models/events.dart';
 import '../models/rsvp.dart';
 import '../services/auth_service.dart';
+import '../services/reminder_service.dart';
 import '../services/rsvp_service.dart';
 
 /// What to tell the user when saving or cancelling an RSVP fails. Only real
@@ -116,6 +117,7 @@ class _RsvpButtonState extends State<RsvpButton> {
         RsvpMode.organizer => 'Saved. We\'ll pass your details to the organizer.',
         RsvpMode.hosted => "You're on the list. The host can see your RSVP in InVolve.",
       });
+      unawaited(ReminderService.instance.askAfterRsvp());
     } on RsvpFullException {
       _toast('Sorry, this event is full.');
     } on RsvpClosedException {

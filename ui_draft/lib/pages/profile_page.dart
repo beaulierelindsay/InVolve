@@ -10,6 +10,7 @@ import '../services/auth_service.dart';
 import '../services/my_rsvps_store.dart';
 import '../services/notifications_store.dart';
 import '../services/preferences_store.dart';
+import '../services/reminder_service.dart';
 import '../services/rsvp_service.dart';
 import '../services/saved_events_store.dart';
 import '../services/submission_service.dart';
@@ -160,6 +161,9 @@ class _ProfileView extends StatelessWidget {
 
                 // Guest lists for events this user hosts (hidden when none).
                 if (signedIn) _HostingCard(key: ValueKey('hosting-${user?.uid}')),
+
+                // Phone reminders (hidden where they aren't supported).
+                if (signedIn) const _RemindersCard(),
 
                 // Interests
                 Container(
@@ -426,6 +430,55 @@ class _UpdatesCard extends StatelessWidget {
                     ),
                 ],
               ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Turns phone reminders for the user's plans on or off. The switch is on only
+/// when reminders will really appear, so it's off if the phone blocks them.
+class _RemindersCard extends StatelessWidget {
+  const _RemindersCard();
+
+  Future<void> _change(BuildContext context, bool on) async {
+    final reminders = ReminderService.instance;
+    final messenger = ScaffoldMessenger.of(context);
+    if (!on) return reminders.turnOff();
+    if (await reminders.turnOn()) return;
+    messenger.showSnackBar(SnackBar(
+      content: const Text("Notifications are off for InVolve in your phone's settings."),
+      action: SnackBarAction(label: 'Settings', onPressed: reminders.openPhoneSettings),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reminders = ReminderService.instance;
+    return ListenableBuilder(
+      listenable: reminders,
+      builder: (context, _) {
+        if (!reminders.isReady) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Material(
+            color: AppColors.canvas,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: BorderSide(color: AppColors.border),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: SwitchListTile(
+              contentPadding: const EdgeInsets.fromLTRB(18, 6, 12, 6),
+              activeTrackColor: AppColors.forest,
+              title: Text('Event reminders',
+                  style: GoogleFonts.outfit(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.ink)),
+              subtitle: Text('The day before and an hour before. If there\'s no start time, 9 AM that day.',
+                  style: GoogleFonts.outfit(fontSize: 12, height: 1.4, color: AppColors.inkMuted)),
+              value: reminders.isOn,
+              onChanged: (on) => _change(context, on),
             ),
           ),
         );
