@@ -590,5 +590,43 @@
   "33-15 ditmars boulevard, queens, ny": {
     "latitude": 40.775087,
     "longitude": -73.908882
-  }
+  },
+  "250 broadway, new york, ny": {
+    "latitude": 40.712988,
+    "longitude": -74.007842
+  },
+  "260 broadway, new york, ny": {
+    "latitude": 40.713951,
+    "longitude": -74.007092
+  },
+  "30 avenue between 43 street and 44 street, queens, ny": null,
+  "lou gehrig plaza: lou gehrig plaza e. 161st street between walton ave and grand concourse, bronx, ny": {
+    "latitude": 40.827056,
+    "longitude": -73.924905
+  },
+  "shore boulevard between astoria park south and ditmars boulevard, queens, ny": {
+    "latitude": 40.768737,
+    "longitude": -73.900652
+  },
+  "outerbridge crossing between south bridge street and west shore expressway, staten island, ny": null,
+  "washington avenue between atlantic avenue and dean street, brooklyn, ny": null,
+  "82 street between colonial road and narrows avenue, brooklyn, ny": null,
+  "130th street between foch boulevard and rockaway blvd, queens, ny": null,
+  "20 avenue between bay ridge parkway and 73 street, brooklyn, ny": null,
+  "grand street between allen street and orchard street, manhattan, ny": null,
+  "tompkins avenue between putnam avenue and jefferson avenue, brooklyn, ny": null,
+  "forest park: bandshell parking lot forest park  between picnic grove 01  and p, queens, ny": {
+    "latitude": 40.710299,
+    "longitude": -73.900248
+  },
+  "80 street between 35 avenue and 37 avenue, queens, ny": {
+    "latitude": 40.761525,
+    "longitude": -73.831955
+  },
+  "511 west  182 street, manhattan, ny": {
+    "latitude": 40.849249,
+    "longitude": -73.930912
+  },
+  "east   48 street between avenue l and flatlands avenue, brooklyn, ny": null,
+  "amboy road between craig avenue and page avenue, staten island, ny": null
 }

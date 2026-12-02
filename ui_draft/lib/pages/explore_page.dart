@@ -23,7 +23,7 @@ const _nearbyRadiusMiles = 25.0;
 const _userDotColor = '#757575'; // gray
 const _otherEventColor = '#5B3A8C'; // purple: nearby, not for you
 const _forYouColor = '#1B4D3E'; // forest green: matches your interests
-const _goingColor = '#1A5C8C'; // blue: you signed up / saved
+const _goingColor = '#1A5C8C'; // blue: saved by you
 
 enum _Kind { other, forYou, going }
 
@@ -354,7 +354,7 @@ class _Legend extends StatelessWidget {
       ),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         item(const Color(0xFF757575), 'You'),
-        item(AppColors.blue, 'Going'),
+        item(AppColors.blue, 'Saved'),
         item(AppColors.forest, 'For you'),
         item(AppColors.purple, 'Nearby'),
       ]),
