@@ -7,6 +7,8 @@ import '../models/events.dart';
 import '../services/event_service.dart';
 import '../services/mock_events.dart';
 import '../services/preferences_store.dart';
+import '../widgets/going_chip.dart';
+import '../widgets/rsvp_count.dart';
 import '../widgets/save_button.dart';
 import 'package:go_router/go_router.dart';
 import '../services/location_service.dart';
@@ -618,11 +620,16 @@ class _EventCard extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                           color: category.color)),
                 ),
+                const SizedBox(width: 6),
+                GoingChip(event: event),
                 const Spacer(),
-                if (event.spots != null)
+                RsvpCount(event: event),
+                if (event.spots != null) ...[
+                  const SizedBox(width: 10),
                   Text('${event.spots} spots left',
                       style: GoogleFonts.outfit(
                           fontSize: 11, color: AppColors.inkMuted)),
+                ],
                 const SizedBox(width: 10),
                 SaveButton(event: event),
               ],

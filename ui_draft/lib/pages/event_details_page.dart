@@ -3,12 +3,15 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../app_theme.dart';
 import '../models/events.dart';
+import '../services/event_service.dart';
 import '../services/link_safety.dart';
+import '../services/rsvp_service.dart';
 import '../widgets/rsvp_button.dart';
+import '../widgets/rsvp_count.dart';
 
 /// Full-screen details for one event. Reached from the feed with:
 ///   context.push('/feed/event', extra: event);
-class EventDetailsPage extends StatelessWidget {
+class EventDetailsPage extends StatefulWidget {
   final Event? event;
   const EventDetailsPage({super.key, required this.event});
 
@@ -16,10 +19,34 @@ class EventDetailsPage extends StatelessWidget {
       context.canPop() ? context.pop() : context.go('/feed');
 
   @override
+  State<EventDetailsPage> createState() => _EventDetailsPageState();
+}
+
+/// Watches the event so its RSVP count and spots left stay current (for
+/// example right after the user RSVPs). Falls back to the event that was
+/// passed in if it isn't in Firestore (mock data) or can't be loaded.
+class _EventDetailsPageState extends State<EventDetailsPage> {
+  late final Stream<Event?>? _live =
+      widget.event == null ? null : EventService().watchEvent(RsvpService.cleanEventId(widget.event!.id));
+
+  @override
+  Widget build(BuildContext context) {
+    final initial = widget.event;
+    if (initial == null) return const _NotFound();
+    return StreamBuilder<Event?>(
+      stream: _live,
+      builder: (context, snap) => _EventDetailsBody(event: snap.data ?? initial),
+    );
+  }
+}
+
+class _EventDetailsBody extends StatelessWidget {
+  final Event event;
+  const _EventDetailsBody({required this.event});
+
+  @override
   Widget build(BuildContext context) {
     final e = event;
-    if (e == null) return const _NotFound();
-
     final color = e.category.color;
     final url = e.url;
 
@@ -147,9 +174,12 @@ class _Header extends StatelessWidget {
                     style: GoogleFonts.outfit(fontSize: 12, fontWeight: FontWeight.w500, color: category.color)),
               ),
               const Spacer(),
-              if (event.spots != null)
+              RsvpCount(event: event, fontSize: 12),
+              if (event.spots != null) ...[
+                const SizedBox(width: 12),
                 Text('${event.spots} spots left',
                     style: GoogleFonts.outfit(fontSize: 12, color: AppColors.inkMuted)),
+              ],
             ],
           ),
           const SizedBox(height: 16),
