@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../app_theme.dart';
 import '../models/category.dart';
+import '../router.dart';
 import '../services/auth_service.dart';
 import '../services/my_rsvps_store.dart';
 import '../services/notifications_store.dart';
@@ -488,7 +489,10 @@ class _RemindersCard extends StatelessWidget {
 }
 
 /// "Events you're hosting": approved hosted events that collect RSVPs in the
-/// app, each opening its guest list. Renders nothing when there are none.
+/// app. Upcoming events come first (soonest first); events that have already
+/// happened are listed under "Past", dimmed and tagged "Ended". Tapping a row
+/// opens the event's details; "Guest list" opens its attendees. Renders
+/// nothing when there are none.
 class _HostingCard extends StatefulWidget {
   const _HostingCard({super.key});
 
@@ -500,6 +504,8 @@ class _HostingCardState extends State<_HostingCard> {
   // Created once so rebuilds don't restart the Firestore listener.
   late final Stream<List<MySubmission>> _stream = SubmissionService.instance.watchMine();
 
+  static final _farFuture = DateTime(9999);
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<List<MySubmission>>(
@@ -509,6 +515,17 @@ class _HostingCardState extends State<_HostingCard> {
             .where((s) => s.collectsRsvps && s.status == SubmissionStatus.approved)
             .toList();
         if (hosting.isEmpty) return const SizedBox.shrink();
+
+        final now = DateTime.now();
+        final upcoming = hosting.where((s) => !s.hasPassed(now: now)).toList()
+          // Soonest first; undated events last.
+          ..sort((a, b) => (a.startsAt ?? _farFuture).compareTo(b.startsAt ?? _farFuture));
+        final past = hosting.where((s) => s.hasPassed(now: now)).toList()
+          // Most recent first.
+          ..sort((a, b) => b.startsAt!.compareTo(a.startsAt!));
+
+        final label = GoogleFonts.outfit(
+            fontSize: 10, fontWeight: FontWeight.w600, letterSpacing: 1.2, color: AppColors.inkMuted);
 
         return Padding(
           padding: const EdgeInsets.only(bottom: 12),
@@ -521,45 +538,112 @@ class _HostingCardState extends State<_HostingCard> {
             ),
             clipBehavior: Clip.antiAlias,
             child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 18, 18, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text("EVENTS YOU'RE HOSTING",
-                    style: GoogleFonts.outfit(
-                        fontSize: 10, fontWeight: FontWeight.w600, letterSpacing: 1.2, color: AppColors.inkMuted)),
-                const SizedBox(height: 4),
-                for (final s in hosting)
-                  InkWell(
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => AttendeesPage(eventId: s.id, title: s.title),
-                    )),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(s.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.outfit(
-                                    fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.ink)),
-                          ),
-                          const SizedBox(width: 8),
-                          Text('Guest list',
-                              style: GoogleFonts.outfit(
-                                  fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.forest)),
-                          Icon(Icons.chevron_right, size: 18, color: AppColors.forest),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(upcoming.isEmpty ? "EVENTS YOU'VE HOSTED" : "EVENTS YOU'RE HOSTING", style: label),
+                  const SizedBox(height: 4),
+                  for (final s in upcoming) _HostedEventRow(submission: s, passed: false),
+                  if (past.isNotEmpty && upcoming.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Divider(height: 1, color: AppColors.border),
+                    const SizedBox(height: 12),
+                    Text('PAST', style: label),
+                    const SizedBox(height: 4),
+                  ],
+                  for (final s in past) _HostedEventRow(submission: s, passed: true),
+                ],
+              ),
             ),
           ),
         );
       },
+    );
+  }
+}
+
+/// One event in [_HostingCard]. Past events are dimmed and tagged "Ended".
+class _HostedEventRow extends StatelessWidget {
+  final MySubmission submission;
+  final bool passed;
+  const _HostedEventRow({required this.submission, required this.passed});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = submission;
+    final date = s.dateLabel;
+    return InkWell(
+      // Approved hosted events share the submission's id in `events`.
+      onTap: () => context.push(eventLocation(s.id)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(s.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.outfit(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: passed ? AppColors.inkMid : AppColors.ink)),
+                  if (date != null || passed) ...[
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        if (passed) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppColors.ground,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: AppColors.border),
+                            ),
+                            child: Text('Ended',
+                                style: GoogleFonts.outfit(
+                                    fontSize: 10, fontWeight: FontWeight.w600, color: AppColors.inkMuted)),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        if (date != null)
+                          Flexible(
+                            child: Text(date,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.outfit(fontSize: 12, color: AppColors.inkMuted)),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => AttendeesPage(eventId: s.id, title: s.title),
+              )),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.forest,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 36),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Guest list', style: GoogleFonts.outfit(fontSize: 12, fontWeight: FontWeight.w600)),
+                  const Icon(Icons.chevron_right, size: 18),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

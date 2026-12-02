@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
+import '../models/events.dart';
 import 'auth_service.dart';
 
 /// Did the user organize the event themselves, or find it somewhere else?
@@ -85,6 +86,12 @@ class MySubmission {
   /// the host can open its attendee list.
   final bool collectsRsvps;
 
+  /// When the event itself happens; null if the submission has no readable date.
+  final DateTime? startsAt;
+
+  /// False when only the day is known (no time of day).
+  final bool hasTime;
+
   const MySubmission({
     required this.id,
     required this.title,
@@ -92,7 +99,18 @@ class MySubmission {
     required this.submittedAt,
     required this.status,
     this.collectsRsvps = false,
+    this.startsAt,
+    this.hasTime = true,
   });
+
+  /// True once the event has started (date-only events: once that day is over).
+  bool hasPassed({DateTime? now}) => eventHasStarted(startsAt, now: now);
+
+  /// The event's date for display, e.g. 'Thu, Sep 24 · 7:00 PM'; null if unknown.
+  String? get dateLabel {
+    final d = startsAt;
+    return d == null ? null : formatEventDate(d, hasTime: hasTime && hasTimeOfDay(d));
+  }
 }
 
 class SubmissionService {
@@ -163,6 +181,8 @@ class SubmissionService {
               orElse: () => SubmissionStatus.pending,
             ),
             collectsRsvps: d['submissionType'] == SubmissionType.hosted.name && d['rsvpRequired'] == true,
+            startsAt: (d['startsAt'] as Timestamp?)?.toDate(),
+            hasTime: d['hasTime'] as bool? ?? true,
           ));
         } catch (err) {
           debugPrint('SubmissionService: skipping unreadable submission ${doc.id} ($err)');
