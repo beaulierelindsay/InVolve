@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { Collector } from '../src/lib/collector.js';
+import { contentHash, planSync, syncSource } from '../src/lib/firestore.js';
 import { cleanText, stripMarkdown, truncate, unshout } from '../src/lib/text.js';
 import { nyWallClockToDate, parseClock, parseNyLocalIso } from '../src/lib/time.js';
 import { mapLegistar } from '../src/sources/legistar.js';
 import { isNycZip, mapMobilize } from '../src/sources/mobilize.js';
-import { mapParks } from '../src/sources/parks.js';
+import { collapseSeries, mapParks } from '../src/sources/parks.js';
 import { mapPermit, permitDocId } from '../src/sources/permits.js';
 import { LEGISTAR, MOBILIZE, PARK, PERMIT } from './fixtures.js';
 
@@ -28,9 +29,11 @@ after(() => {
   else if (existsSync(CACHE_FILE)) unlinkSync(CACHE_FILE);
 });
 globalThis.fetch = async (url) => {
-  if (String(url).includes('250%20Broadway')) {
-    return { ok: true, json: async () => ({ features: [{ geometry: { coordinates: [-74.007842, 40.712988] } }] }) };
-  }
+  const canned = (coords) => ({ ok: true, json: async () => ({ features: [{ geometry: { coordinates: coords } }] }) });
+  if (String(url).includes('250%20Broadway')) return canned([-74.007842, 40.712988]);
+  if (String(url).includes('Moynihan')) return canned([-73.9937, 40.7506]);
+  if (String(url).includes('Test%20Park')) return canned([-73.95, 40.7]);
+  if (String(url).startsWith('https://geosearch.planninglabs.nyc/v2/search?size=1&text=11120')) return canned([-73.91, 40.81]);
   throw new Error('network disabled in tests');
 };
 const inNyc = (d) => d.latitude > 40.4 && d.latitude < 41.0 && d.longitude > -74.4 && d.longitude < -73.6;
@@ -71,9 +74,9 @@ test('legistar maps like Event.fromLegistar', async () => {
   assert.equal(data.action, 'View agenda');
   assert.equal(data.description, 'VOTE');
   assert.equal(data.url, LEGISTAR.EventInSiteURL);
-  // Legistar has no end time: Collector falls back to the start for endsAt/expiresAt.
-  assert.deepEqual(data.endsAt, data.startsAt);
-  assert.deepEqual(data.expiresAt, data.startsAt);
+  // Legistar has no end time: assume 2h so the meeting is not deleted the minute it starts.
+  assert.equal(data.endsAt.toISOString(), '2026-10-06T19:30:00.000Z');
+  assert.deepEqual(data.expiresAt, data.endsAt);
   // 250 Broadway is a known place: geocoded (stubbed here) and carried through as coordinates.
   assert.equal(data.latitude, 40.712988);
   assert.equal(data.longitude, -74.007842);
@@ -206,36 +209,170 @@ test('collector: end clamped to start, expiresAt = endsAt, NYC-only coordinates'
   assert.equal(far.longitude, undefined);
 });
 
-test('upsertEvents uses set(merge) with Timestamps, in batches', async () => {
-  const { upsertEvents } = await import('../src/lib/firestore.js');
-  const calls = [];
+const doc = (id, extra = {}) => ({
+  id,
+  data: {
+    categoryId: 'local-culture',
+    title: id,
+    startsAt: new Date('2026-10-13T15:00:00Z'),
+    endsAt: new Date('2026-10-13T16:30:00Z'),
+    expiresAt: new Date('2026-10-13T16:30:00Z'),
+    ...extra,
+  },
+});
+const docMap = (...ds) => new Map(ds.map((d) => [d.id, d]));
+const live = (hash = 'x', startsAt = '2026-10-13T15:00:00Z') => ({
+  hash,
+  startsAt: new Date(startsAt),
+  expiresAt: new Date('2026-10-14T00:00:00Z'),
+});
+const WINDOW_END = new Date('2026-11-01T00:00:00Z');
+
+test('contentHash is stable across key order and changes with content', () => {
+  const a = doc('a').data;
+  const reordered = Object.fromEntries(Object.entries(a).reverse());
+  assert.equal(contentHash(a), contentHash(reordered));
+  assert.notEqual(contentHash(a), contentHash({ ...a, title: 'other' }));
+  assert.notEqual(contentHash(a), contentHash({ ...a, latitude: 40.7 }));
+});
+
+test('planSync: writes only new/changed docs', () => {
+  const a = doc('parks-1'), b = doc('parks-2'), c = doc('parks-3');
+  const existing = new Map([
+    ['parks-1', live(contentHash(a.data))], // unchanged
+    ['parks-2', live('stale-hash')], // changed
+  ]);
+  const plan = planSync(existing, docMap(a, b, c), { now: NOW, windowEnd: WINDOW_END });
+  assert.equal(plan.unchanged, 1);
+  assert.deepEqual(plan.toWrite.map((d) => d.id), ['parks-2', 'parks-3']);
+  assert.equal(plan.toWrite[0].hash, contentHash(b.data));
+  assert.deepEqual(plan.toDelete, []);
+});
+
+test('planSync: deletes live docs inside the window that the source dropped', () => {
+  const keep = doc('parks-1');
+  const existing = new Map([
+    ['parks-1', live(contentHash(keep.data))],
+    ['parks-gone', live()], // cancelled / postponed upstream
+    ['parks-later', live('x', '2026-12-25T15:00:00Z')], // beyond the covered window: not judged
+    ['parks-ended', { ...live(), expiresAt: new Date('2026-10-01T00:00:00Z') }], // cleanup's job
+    ['parks-legacy', { hash: undefined, startsAt: null, expiresAt: null }], // no usable dates: left alone
+  ]);
+  const plan = planSync(existing, docMap(keep), { now: NOW, windowEnd: WINDOW_END });
+  assert.deepEqual(plan.toDelete, ['parks-gone']);
+  assert.equal(plan.deleteBlocked, null);
+});
+
+test('planSync: guards stop a bad fetch from wiping data', () => {
+  const ids = Array.from({ length: 20 }, (_, i) => `parks-${i}`);
+  const existing = new Map(ids.map((id) => [id, live()]));
+  const few = docMap(doc('parks-0'), doc('parks-1'));
+  const opts = { now: NOW, windowEnd: WINDOW_END };
+  // Truncated fetch: never delete.
+  const trunc = planSync(existing, few, { ...opts, complete: false });
+  assert.deepEqual(trunc.toDelete, []);
+  assert.match(trunc.deleteBlocked, /truncated/);
+  // Empty fetch: never delete.
+  assert.match(planSync(existing, new Map(), opts).deleteBlocked, /no documents/);
+  // Deleting 18 of 20 (>50%) is blocked unless forced.
+  const big = planSync(existing, few, opts);
+  assert.deepEqual(big.toDelete, []);
+  assert.equal(big.wouldDelete, 18);
+  assert.match(big.deleteBlocked, /--force-reconcile/);
+  assert.equal(planSync(existing, few, { ...opts, force: true }).toDelete.length, 18);
+  // A small, ordinary cleanup goes through.
+  const most = docMap(...ids.slice(0, 18).map((id) => doc(id)));
+  assert.deepEqual(planSync(existing, most, opts).toDelete, ['parks-18', 'parks-19']);
+});
+
+test('syncSource: hashed writes, deletes dropped optional fields, deletes stale docs', async () => {
+  const sets = [], dels = [];
   let commits = 0;
-  const db = {
-    collection: (name) => ({ doc: (id) => ({ name, id }) }),
-    batch: () => ({
-      set: (ref, data, opts) => calls.push({ ref, data, opts }),
-      commit: async () => { commits++; },
-    }),
+  const DELETE = Symbol('delete');
+  const stored = [
+    { id: 'parks-0', v: { contentHash: 'old', startsAt: { toDate: () => new Date('2026-10-13T15:00:00Z') }, expiresAt: { toDate: () => new Date('2026-10-14T00:00:00Z') } } },
+    { id: 'parks-gone', v: { contentHash: 'old', startsAt: { toDate: () => new Date('2026-10-13T15:00:00Z') }, expiresAt: { toDate: () => new Date('2026-10-14T00:00:00Z') } } },
+  ];
+  let range;
+  const col = {
+    where(_f, op, v) { (range ??= {})[op] = v; return col; },
+    select() { return col; },
+    get: async () => ({ docs: stored.map((d) => ({ id: d.id, data: () => d.v })) }),
+    doc: (id) => ({ id }),
   };
-  const Timestamp = { fromDate: (d) => ({ ts: d.toISOString() }) };
-  const docs = Array.from({ length: 850 }, (_, i) => ({
-    id: `parks-${i}`,
-    data: {
-      categoryId: 'local-culture',
-      title: 't',
-      startsAt: new Date('2026-10-13T15:00:00Z'),
-      endsAt: new Date('2026-10-13T16:30:00Z'),
-      expiresAt: new Date('2026-10-13T16:30:00Z'),
-    },
-  }));
-  const written = await upsertEvents({ db, Timestamp }, docs);
-  assert.equal(written, 850);
+  const db = {
+    collection: () => col,
+    batch: () => ({ set: (ref, data, opts) => sets.push({ ref, data, opts }), delete: (ref) => dels.push(ref.id), commit: async () => { commits++; } }),
+  };
+  const client = {
+    db,
+    Timestamp: { fromDate: (d) => ({ ts: d.toISOString() }) },
+    FieldValue: { serverTimestamp: () => 'SERVER_TS', delete: () => DELETE },
+    FieldPath: { documentId: () => '__name__' },
+  };
+  const res = await syncSource(client, { prefix: 'parks-', docs: docMap(doc('parks-0')), now: NOW, windowEnd: WINDOW_END });
+  assert.deepEqual(range, { '>=': 'parks-', '<': 'parks.' }); // ID-prefix range query
+  assert.deepEqual(res, { written: 1, unchanged: 0, deleted: 1, deleteBlocked: null });
+  assert.deepEqual(dels, ['parks-gone']);
+  assert.equal(commits, 1);
+  const [{ data, opts }] = sets;
+  assert.deepEqual(opts, { merge: true });
+  assert.deepEqual(data.startsAt, { ts: '2026-10-13T15:00:00.000Z' });
+  assert.deepEqual(data.expiresAt, { ts: '2026-10-13T16:30:00.000Z' });
+  assert.equal(data.contentHash, contentHash(doc('parks-0').data));
+  assert.equal(data.updatedAt, 'SERVER_TS');
+  // Optional fields the source did not provide are removed, not left stale.
+  for (const f of ['latitude', 'longitude', 'action', 'spots', 'url']) assert.equal(data[f], DELETE, f);
+});
+
+test('syncSource batches large writes', async () => {
+  let commits = 0;
+  const col = { where: () => col, select: () => col, get: async () => ({ docs: [] }), doc: (id) => ({ id }) };
+  const db = { collection: () => col, batch: () => ({ set() {}, delete() {}, commit: async () => { commits++; } }) };
+  const client = { db, Timestamp: { fromDate: (d) => d }, FieldValue: { serverTimestamp: () => 0, delete: () => 0 }, FieldPath: { documentId: () => '' } };
+  const docs = docMap(...Array.from({ length: 850 }, (_, i) => doc(`parks-${i}`)));
+  const res = await syncSource(client, { prefix: 'parks-', docs, now: NOW, windowEnd: WINDOW_END });
+  assert.equal(res.written, 850);
   assert.equal(commits, 3);
-  assert.deepEqual(calls[0].opts, { merge: true });
-  assert.equal(calls[0].ref.name, 'events');
-  assert.deepEqual(calls[0].data.startsAt, { ts: '2026-10-13T15:00:00.000Z' });
-  assert.deepEqual(calls[0].data.endsAt, { ts: '2026-10-13T16:30:00.000Z' });
-  assert.deepEqual(calls[0].data.expiresAt, { ts: '2026-10-13T16:30:00.000Z' });
+});
+
+test('collector.dedupe keeps the lowest id of identical listings only', () => {
+  const c = new Collector('t', NOW);
+  const base = { categoryId: 'cause-action', title: 'Phone bank', org: 'X', location: 'Bronx', startsAt: new Date('2026-10-13T15:00:00Z') };
+  c.add({ ...base, id: 'm-2' });
+  c.add({ ...base, id: 'm-1', title: ' phone  BANK ' }); // same event, messy text
+  c.add({ ...base, id: 'm-3', location: 'Queens' }); // different place: a different event
+  c.dedupe();
+  assert.deepEqual([...c.docs.keys()].sort(), ['m-1', 'm-3']);
+  assert.equal(c.skips[0].reason, 'duplicate listing');
+});
+
+test('parks: ongoing exhibits are skipped; recurring series collapse to the next date', async () => {
+  assert.equal((await run(mapParks, { ...PARK, title: 'Ongoing Museum Exhibit: Voices' })).skips[0].reason, 'ongoing exhibit/program');
+  const c = new Collector('parks', NOW);
+  const at = (guid, day, extra = {}) => mapParks({ ...PARK, guid, title: 'Zumba', starttime: `2026-10-${day}T11:00:00.000`, endtime: `2026-10-${day}T12:00:00.000`, ...extra }, c);
+  await at('3', '20');
+  await at('1', '13');
+  await at('2', '14', { location: 'Another Rec Center' }); // same title, other place: its own series
+  collapseSeries(c);
+  assert.deepEqual([...c.docs.keys()].sort(), ['parks-1', 'parks-2']);
+  assert.equal(c.skips.at(-1).reason, 'recurring series (next occurrence kept)');
+});
+
+test('parks: geocodes the park name when the dataset has no coordinates', async () => {
+  const [{ data }] = (await run(mapParks, { ...PARK, coordinates: null, parknames: 'Test Park' })).docs.values();
+  assert.equal(data.latitude, 40.7);
+  assert.equal(data.longitude, -73.95);
+});
+
+test('mobilize: geocodes a missing pin; private addresses only get the ZIP centroid', async () => {
+  const [{ data }] = (await run(mapMobilize, MOBILIZE, NOW)).docs.values();
+  assert.equal(data.latitude, 40.7506); // street address geocoded
+  const bronx = { ...MOBILIZE, address_visibility: 'PRIVATE', location: { ...MOBILIZE.location, venue: 'Address is private', address_lines: ['12 Secret St'], postal_code: '11120' } };
+  const [{ data: priv }] = (await run(mapMobilize, bronx, NOW)).docs.values();
+  assert.equal(priv.latitude, 40.81); // from "11120, New York, NY", never the street
+  const given = { ...MOBILIZE, location: { ...MOBILIZE.location, location: { latitude: 40.6, longitude: -73.9 } } };
+  assert.equal([...(await run(mapMobilize, given, NOW)).docs.values()][0].data.latitude, 40.6); // theirs wins
 });
 
 test('getDb rejects missing / malformed credentials without touching the network', async () => {

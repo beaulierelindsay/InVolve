@@ -9,6 +9,10 @@ on:
         description: 'Dry run: fetch and normalize, write nothing'
         type: boolean
         default: false
+      force_reconcile:
+        description: 'Allow deleting a large share of a source''s stale docs (one-off cleanups)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,4 +57,5 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           LEGISTAR_TOKEN: ${{ secrets.LEGISTAR_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
-        run: node src/index.js $DRY_RUN
+          FORCE: ${{ inputs.force_reconcile && '--force-reconcile' || '' }}
+        run: node src/index.js $DRY_RUN $FORCE

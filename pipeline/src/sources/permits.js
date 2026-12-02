@@ -114,6 +114,7 @@ export async function fetchPermits({ now, days }) {
    const where = `start_date_time >= '${from}' AND start_date_time < '${to}' AND event_type in(${types})`;
 
    const c = new Collector("permits", now);
+   c.windowEnd = new Date(now.getTime() + days * 86_400_000);
    for (let offset = 0; ; offset += PAGE) {
       const u = new URL(ENDPOINT);
       u.searchParams.set("$where", where);
@@ -126,5 +127,6 @@ export async function fetchPermits({ now, days }) {
       for (const r of rows) await mapPermit(r, c);
       if (rows.length < PAGE) break;
    }
+   c.dedupe();
    return c;
 }

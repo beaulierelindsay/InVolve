@@ -6,7 +6,7 @@ import { ConfigError } from "./lib/collector.js";
 import {
    getDb,
    hasCredentials,
-   upsertEvents,
+   syncSource,
    deleteExpiredEvents,
 } from "./lib/firestore.js";
 import { formatNy } from "./lib/time.js";
@@ -28,6 +28,14 @@ const SOURCES = {
    permits: fetchPermits,
 };
 
+// Document-ID prefix each source writes under (see the id built in each mapper).
+const PREFIX = {
+   legistar: "legistar-",
+   parks: "parks-",
+   mobilize: "mobilize-",
+   permits: "permit-",
+};
+
 const NON_FATAL_FETCH = new Set(["parks"]);
 
 const { values: args } = parseArgs({
@@ -37,13 +45,14 @@ const { values: args } = parseArgs({
       days: { type: "string", default: "30" }, // lookahead window (Parks feed is fixed at ~14)
       limit: { type: "string" }, // max docs per source (testing)
       verbose: { type: "boolean", default: false }, // list every skipped record
+      "force-reconcile": { type: "boolean", default: false }, // allow deleting a large share of a source's live docs
       help: { type: "boolean", short: "h", default: false },
    },
 });
 
 if (args.help) {
    console.log(
-      `Usage: node src/index.js [--dry-run] [--source=legistar,parks,mobilize,permits] [--days=30] [--limit=N] [--verbose]`,
+      `Usage: node src/index.js [--dry-run] [--source=legistar,parks,mobilize,permits] [--days=30] [--limit=N] [--verbose] [--force-reconcile]`,
    );
    process.exit(0);
 }
@@ -125,7 +134,19 @@ if (dryRun) {
    for (const r of results) {
       if (r.status !== "ok" || !r.docs.length) continue;
       try {
-         r.written = await upsertEvents(client, r.docs);
+         const res = await syncSource(client, {
+            prefix: PREFIX[r.name],
+            docs: new Map(r.docs.map((d) => [d.id, d])),
+            now,
+            windowEnd:
+               r.collector.windowEnd ?? new Date(now.getTime() + days * 86_400_000),
+            // --limit drops docs on purpose, so it must never be used to delete.
+            complete: r.collector.complete && limit === Infinity,
+            force: args["force-reconcile"],
+         });
+         Object.assign(r, res);
+         if (res.deleteBlocked)
+            console.error(`[${r.name}] not deleting stale docs: ${res.deleteBlocked}`);
       } catch (err) {
          r.status = "FAILED";
          r.nonFatal = false;
@@ -147,9 +168,12 @@ for (const r of results) {
    const c = r.collector;
    const verb = dryRun ? "would write" : "written";
    const count = dryRun ? r.docs.length : r.written;
+   const extra = dryRun
+      ? ""
+      : ` unchanged=${r.unchanged ?? 0} deleted=${r.deleted ?? 0}`;
    const skipped = c ? c.skips.length : 0;
    console.log(
-      `${r.name.padEnd(9)} ${r.status.padEnd(14)} fetched=${c?.fetched ?? 0} ${verb}=${count} skipped=${skipped}${r.error ? `  (${r.error})` : ""}`,
+      `${r.name.padEnd(9)} ${r.status.padEnd(14)} fetched=${c?.fetched ?? 0} ${verb}=${count} skipped=${skipped}${extra}${r.error ? `  (${r.error})` : ""}`,
    );
    for (const [reason, n] of c?.skipSummary() ?? []) {
       console.log(`            - ${n} × ${reason}`);

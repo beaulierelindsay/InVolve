@@ -28,6 +28,12 @@ export class Collector {
       this.fetched = 0;
       this.docs = new Map(); // id -> { id, data }
       this.skips = []; // { reason, ref }
+      // Reconcile bookkeeping (see syncSource): docs in Firestore for this source that
+      // start at or before `windowEnd` but are absent from `docs` get deleted, but only
+      // when the fetch was `complete`. A source sets complete=false when it knows it
+      // saw a truncated result (API cap, page cap) so a short fetch never deletes data.
+      this.windowEnd = null; // Date; index.js falls back to now + --days
+      this.complete = true;
    }
 
    skip(reason, ref = "") {
@@ -83,6 +89,30 @@ export class Collector {
       }
       this.docs.set(id, { id, data });
       return true;
+   }
+
+   /**
+    * Drops documents that are the same event listed twice under different ids
+    * (same title, organizer, start and place). Keeps the lowest id so the choice is
+    * stable between runs; the dropped ones are logged like any other skip.
+    */
+   dedupe() {
+      const norm = (s) => String(s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+      const seen = new Map(); // key -> kept id
+      const ids = [...this.docs.keys()].sort();
+      for (const id of ids) {
+         const { data } = this.docs.get(id);
+         const key = [
+            norm(data.title),
+            data.startsAt.getTime(),
+            norm(data.org),
+            norm(data.location),
+         ].join("|");
+         if (seen.has(key)) {
+            this.docs.delete(id);
+            this.skip("duplicate listing", `${id} (same as ${seen.get(key)})`);
+         } else seen.set(key, id);
+      }
    }
 
    /** Counts per reason, most common first. */

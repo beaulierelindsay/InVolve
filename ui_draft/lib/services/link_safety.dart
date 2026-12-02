@@ -11,8 +11,9 @@ import '../app_theme.dart';
 const _trustedDomains = <String>{
   'legistar.com', // NYC Council meetings (seen as nyc.legistar.com)
   'mobilize.us', // cause-action events
-  // TODO(team): add the real domains for the remaining sources, for example
-  // the ticketing source and the NYC open-data / parks sources.
+  'nycgovparks.org', // NYC Parks events (www.nycgovparks.org)
+  // TODO(team): add the real domains for any remaining sources, for example
+  // the ticketing source. NYC permitted events (tvpp-9vvx) have no per-event link.
 };
 
 class LinkSafety {

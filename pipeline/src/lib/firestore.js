@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,7 +38,7 @@ export async function getDb(env = process.env) {
    }
    const [
       { initializeApp, cert, applicationDefault, getApps },
-      { getFirestore, Timestamp },
+      { getFirestore, Timestamp, FieldValue, FieldPath },
    ] = await Promise.all([
       import("firebase-admin/app"),
       import("firebase-admin/firestore"),
@@ -58,28 +59,118 @@ export async function getDb(env = process.env) {
          initializeApp({ credential: applicationDefault() });
       }
    }
-   return { db: getFirestore(), Timestamp };
+   return { db: getFirestore(), Timestamp, FieldValue, FieldPath };
 }
 
-/** Upserts docs into `events` with set(..., {merge: true}); returns the number written. */
-export async function upsertEvents({ db, Timestamp }, docs) {
-   let written = 0;
-   for (let i = 0; i < docs.length; i += BATCH_SIZE) {
-      const batch = db.batch();
-      for (const { id, data } of docs.slice(i, i + BATCH_SIZE)) {
-         const payload = {
-            ...data,
-            startsAt: Timestamp.fromDate(data.startsAt),
-            endsAt: Timestamp.fromDate(data.endsAt),
-            expiresAt: Timestamp.fromDate(data.expiresAt),
-         };
+// Fields a source may legitimately stop providing. With set(merge) an absent field
+// is left untouched, so a coordinate or link that disappears upstream would live on
+// in Firestore forever; these are explicitly deleted when the source omits them.
+const OPTIONAL_FIELDS = ["latitude", "longitude", "action", "spots", "url"];
 
-         batch.set(db.collection("events").doc(id), payload, { merge: true });
-      }
-      await batch.commit();
-      written += Math.min(BATCH_SIZE, docs.length - i);
+/** Stable fingerprint of what the pipeline would write; lets unchanged docs be skipped. */
+export function contentHash(data) {
+   const stable = Object.keys(data)
+      .sort()
+      .map((k) => [k, data[k] instanceof Date ? data[k].toISOString() : data[k]]);
+   return createHash("sha1").update(JSON.stringify(stable)).digest("hex");
+}
+
+/**
+ * Pure planning step: what to write and what to delete for one source.
+ * @param existing Map<id, {hash, startsAt: Date|null, expiresAt: Date|null}>  docs already in Firestore
+ * @param docs     Map<id, {id, data}>  what the source returned this run
+ * @returns {{toWrite, unchanged, toDelete, deleteBlocked}}
+ */
+export function planSync(existing, docs, { now, windowEnd, complete = true, maxDeleteFraction = 0.5, force = false }) {
+   const toWrite = [];
+   let unchanged = 0;
+   for (const doc of docs.values()) {
+      const hash = contentHash(doc.data);
+      if (existing.get(doc.id)?.hash === hash) unchanged++;
+      else toWrite.push({ ...doc, hash });
    }
-   return written;
+
+   // Delete only docs that are live, inside the span this fetch actually covered, and
+   // missing from it. Already-ended docs are deleteExpiredEvents' job.
+   const inWindow = [...existing].filter(
+      ([, e]) =>
+         e.expiresAt && e.expiresAt >= now && e.startsAt && e.startsAt <= windowEnd,
+   );
+   const toDelete = inWindow.filter(([id]) => !docs.has(id)).map(([id]) => id);
+
+   let deleteBlocked = null;
+   if (toDelete.length) {
+      if (!complete) deleteBlocked = "fetch was truncated or limited";
+      else if (!docs.size) deleteBlocked = "source returned no documents";
+      else if (
+         !force &&
+         toDelete.length > 5 &&
+         toDelete.length > inWindow.length * maxDeleteFraction
+      )
+         deleteBlocked = `would delete ${toDelete.length} of ${inWindow.length} live docs (> ${maxDeleteFraction * 100}%); rerun with --force-reconcile if that is expected`;
+   }
+   return { toWrite, unchanged, toDelete: deleteBlocked ? [] : toDelete, deleteBlocked, wouldDelete: toDelete.length };
+}
+
+function toPayload({ data, hash }, { Timestamp, FieldValue }) {
+   const payload = {
+      ...data,
+      startsAt: Timestamp.fromDate(data.startsAt),
+      endsAt: Timestamp.fromDate(data.endsAt),
+      expiresAt: Timestamp.fromDate(data.expiresAt),
+      contentHash: hash,
+      updatedAt: FieldValue.serverTimestamp(),
+   };
+   for (const f of OPTIONAL_FIELDS) if (!(f in data)) payload[f] = FieldValue.delete();
+   return payload;
+}
+
+async function commitInBatches(db, ops) {
+   for (let i = 0; i < ops.length; i += BATCH_SIZE) {
+      const batch = db.batch();
+      for (const op of ops.slice(i, i + BATCH_SIZE)) op(batch);
+      await batch.commit();
+   }
+}
+
+/** The docs already stored for one source, found by document-ID prefix ("parks-"). */
+async function loadExisting({ db, FieldPath }, prefix) {
+   const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
+   const snap = await db
+      .collection("events")
+      .where(FieldPath.documentId(), ">=", prefix)
+      .where(FieldPath.documentId(), "<", end)
+      .select("contentHash", "startsAt", "expiresAt")
+      .get();
+   return new Map(
+      snap.docs.map((d) => {
+         const v = d.data();
+         return [d.id, { hash: v.contentHash, startsAt: v.startsAt?.toDate?.() ?? null, expiresAt: v.expiresAt?.toDate?.() ?? null }];
+      }),
+   );
+}
+
+/**
+ * Brings one source's documents in Firestore in line with this run:
+ *   - writes only new/changed docs (content hash), deleting optional fields the source dropped
+ *   - deletes live docs in the covered window that the source no longer returns
+ *     (cancelled, postponed, deduped, filtered out), with safety guards (see planSync)
+ */
+export async function syncSource(client, { prefix, docs, now, windowEnd, complete = true, force = false }) {
+   const existing = await loadExisting(client, prefix);
+   const plan = planSync(existing, docs, { now, windowEnd, complete, force });
+   const { db } = client;
+   await commitInBatches(db, [
+      ...plan.toWrite.map((doc) => (batch) =>
+         batch.set(db.collection("events").doc(doc.id), toPayload(doc, client), { merge: true })),
+      ...plan.toDelete.map((id) => (batch) => batch.delete(db.collection("events").doc(id))),
+   ]);
+   return {
+      written: plan.toWrite.length,
+      unchanged: plan.unchanged,
+      deleted: plan.toDelete.length,
+      deleteBlocked: plan.deleteBlocked,
+   };
 }
 
 export async function deleteExpiredEvents({ db, Timestamp }, now = new Date()) {

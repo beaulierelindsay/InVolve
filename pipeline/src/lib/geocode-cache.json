@@ -628,5 +628,45 @@
     "longitude": -73.930912
   },
   "east   48 street between avenue l and flatlands avenue, brooklyn, ny": null,
-  "amboy road between craig avenue and page avenue, staten island, ny": null
+  "amboy road between craig avenue and page avenue, staten island, ny": null,
+  "10011, new york, ny": {
+    "latitude": 40.640665,
+    "longitude": -73.892695
+  },
+  "10003, new york, ny": {
+    "latitude": 40.723563,
+    "longitude": -73.85358
+  },
+  "10038, new york, ny": {
+    "latitude": 40.757333,
+    "longitude": -73.907891
+  },
+  "11206, new york, ny": {
+    "latitude": 40.704976,
+    "longitude": -73.728073
+  },
+  "11215, new york, ny": {
+    "latitude": 40.724132,
+    "longitude": -73.839304
+  },
+  "10454, new york, ny": {
+    "latitude": 40.746128,
+    "longitude": -73.857562
+  },
+  "11372, new york, ny": {
+    "latitude": 40.727077,
+    "longitude": -73.855153
+  },
+  "10031, new york, ny": {
+    "latitude": 40.710841,
+    "longitude": -73.85211
+  },
+  "10032, new york, ny": {
+    "latitude": 40.726423,
+    "longitude": -73.853349
+  },
+  "11226, new york, ny": {
+    "latitude": 40.717564,
+    "longitude": -73.836413
+  }
 }
