@@ -17,6 +17,7 @@ import '../utils/distance.dart';
 const _nycCenter = LatLng(40.7128, -74.0060);
 const _nycZoom = 10.5;
 const _nearUserZoom = 12.5;
+const _focusZoom = 15.0;
 // Events farther than this from the user are left off the map.
 const _nearbyRadiusMiles = 25.0;
 
@@ -28,7 +29,10 @@ const _goingColor = '#1A5C8C'; // blue: saved by you
 enum _Kind { other, forYou, going }
 
 class ExplorePage extends StatefulWidget {
-  const ExplorePage({super.key});
+  /// When set (from an event's "Where" card), the map opens centered on this
+  /// event with its preview card showing.
+  final Event? focus;
+  const ExplorePage({super.key, this.focus});
 
   @override
   State<ExplorePage> createState() => _ExplorePageState();
@@ -47,7 +51,17 @@ class _ExplorePageState extends State<ExplorePage> {
 
   late final CameraPosition _initialCamera = _initialCameraPosition();
 
+  Event? get _focus => widget.focus != null &&
+          hasValidCoordinates(widget.focus!.latitude, widget.focus!.longitude)
+      ? widget.focus
+      : null;
+
   CameraPosition _initialCameraPosition() {
+    final focus = _focus;
+    if (focus != null) {
+      return CameraPosition(
+          target: LatLng(focus.latitude!, focus.longitude!), zoom: _focusZoom);
+    }
     final lat = LocationService.instance.latitude;
     final lng = LocationService.instance.longitude;
     if (hasValidCoordinates(lat, lng)) {
@@ -59,6 +73,7 @@ class _ExplorePageState extends State<ExplorePage> {
   @override
   void initState() {
     super.initState();
+    _selected = _focus;
     PreferencesStore.instance.addListener(_onPrefsChanged);
     SavedEventsStore.instance.addListener(_onPrefsChanged);
     _subscription = EventService().watchEvents().listen(
@@ -93,6 +108,7 @@ class _ExplorePageState extends State<ExplorePage> {
         .where((e) => hasValidCoordinates(e.latitude, e.longitude))
         .where((e) =>
             !hasUser ||
+            e.id == _focus?.id ||
             distanceInMiles(lat!, lng!, e.latitude!, e.longitude!) <=
                 _nearbyRadiusMiles)
         .toList();

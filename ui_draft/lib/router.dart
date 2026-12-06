@@ -10,6 +10,7 @@ import 'pages/create_event_page.dart';
 import 'pages/saved_page.dart';
 import 'pages/profile_page.dart';
 import 'pages/wireframes_page.dart';
+import 'pages/voting_guide_page.dart';
 import 'pages/event_details_page.dart';
 import 'models/events.dart';
 import 'pages/sign_in_page.dart';
@@ -50,7 +51,14 @@ final router = GoRouter(
             ),
           ],
         ),
-        GoRoute(path: '/explore', builder: (context, state) => const ExplorePage()),
+        GoRoute(
+          path: '/explore',
+          builder: (context, state) {
+            final focus = state.extra is Event ? state.extra as Event : null;
+            return ExplorePage(key: ValueKey(focus?.id), focus: focus);
+          },
+        ),
+        GoRoute(path: '/vote', builder: (context, state) => const VotingGuidePage()),
         GoRoute(path: '/create', builder: (context, state) => const CreateEventPage()),
         GoRoute(path: '/signin', builder: (context, state) => const SignInPage()),
         GoRoute(path: '/saved', builder: (context, state) => const SavedPage()),

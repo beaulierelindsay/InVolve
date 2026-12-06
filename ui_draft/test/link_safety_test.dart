@@ -8,6 +8,10 @@ void main() {
       'https://www.mobilize.us/mobilize/event/1/',
       'https://www.nycgovparks.org/events/2026/12/05/zumba',
       'https://nycgovparks.org/events/x',
+      'https://vote.nyc/page/register-vote',
+      'https://findmypollsite.vote.nyc/',
+      'https://voterlookup.elections.ny.gov/',
+      'https://elections.ny.gov/',
     ]) {
       expect(LinkSafety.parse(url), isNotNull, reason: url);
     }

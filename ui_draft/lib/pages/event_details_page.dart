@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../app_theme.dart';
 import '../models/events.dart';
 import '../services/link_safety.dart';
+import '../utils/coordinates.dart';
 import '../widgets/rsvp_button.dart';
 
 /// Full-screen details for one event. Reached from the feed with:
@@ -48,6 +49,11 @@ class EventDetailsPage extends StatelessWidget {
                               label: 'Where',
                               value: e.location ?? 'Location to be announced',
                               sub: e.distance == null ? null : '${e.distance} away',
+                              // Opens our own Explore map on this event.
+                              onTap: hasValidCoordinates(e.latitude, e.longitude)
+                                  ? () => context.push('/explore', extra: e)
+                                  : null,
+                              tapHint: 'View on map',
                             ),
                           ),
                         ],
@@ -173,11 +179,13 @@ class _InfoCard extends StatelessWidget {
   final String label;
   final String value;
   final String? sub;
-  const _InfoCard({required this.label, required this.value, this.sub});
+  final VoidCallback? onTap;
+  final String? tapHint;
+  const _InfoCard({required this.label, required this.value, this.sub, this.onTap, this.tapHint});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final card = Container(
       padding: const EdgeInsets.all(16),
       decoration: _cardDecoration(),
       child: Column(
@@ -192,8 +200,26 @@ class _InfoCard extends StatelessWidget {
             const SizedBox(height: 4),
             Text(sub!, style: GoogleFonts.outfit(fontSize: 12, color: AppColors.inkMuted)),
           ],
+          if (onTap != null && tapHint != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.map_outlined, size: 14, color: AppColors.forest),
+                const SizedBox(width: 4),
+                Text(tapHint!,
+                    style: GoogleFonts.outfit(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.forest)),
+              ],
+            ),
+          ],
         ],
       ),
+    );
+    if (onTap == null) return card;
+    return Semantics(
+      button: true,
+      label: '$label: $value. $tapHint',
+      child: GestureDetector(onTap: onTap, behavior: HitTestBehavior.opaque, child: card),
     );
   }
 }
