@@ -9,13 +9,19 @@ import 'pages/explore_page.dart';
 import 'pages/create_event_page.dart';
 import 'pages/saved_page.dart';
 import 'pages/profile_page.dart';
+import 'pages/plans_page.dart';
 import 'pages/wireframes_page.dart';
 import 'pages/voting_guide_page.dart';
 import 'pages/event_details_page.dart';
+import 'pages/event_link_page.dart';
 import 'models/events.dart';
 import 'pages/sign_in_page.dart';
 
 final _shellNavigatorKey = GlobalKey<NavigatorState>();
+
+/// The address of an event's page when only its id is known.
+String eventLocation(String eventId) =>
+    '/event/${Uri.encodeComponent(eventId)}';
 
 final router = GoRouter(
   initialLocation: '/welcome',
@@ -58,11 +64,32 @@ final router = GoRouter(
             return ExplorePage(key: ValueKey(focus?.id), focus: focus);
           },
         ),
-        GoRoute(path: '/vote', builder: (context, state) => const VotingGuidePage()),
-        GoRoute(path: '/create', builder: (context, state) => const CreateEventPage()),
-        GoRoute(path: '/signin', builder: (context, state) => const SignInPage()),
+        // An event by id, for reminders: context.push(eventLocation(id))
+        GoRoute(
+          path: '/event/:id',
+          builder: (context, state) {
+            final id = state.pathParameters['id']!;
+            return EventLinkPage(key: ValueKey(id), eventId: id);
+          },
+        ),
+        GoRoute(
+            path: '/vote',
+            builder: (context, state) => const VotingGuidePage()),
+        GoRoute(
+            path: '/create',
+            builder: (context, state) => const CreateEventPage()),
+        GoRoute(
+            path: '/signin', builder: (context, state) => const SignInPage()),
         GoRoute(path: '/saved', builder: (context, state) => const SavedPage()),
-        GoRoute(path: '/profile', builder: (context, state) => const ProfilePage()),
+        GoRoute(
+          path: '/profile',
+          builder: (context, state) => const ProfilePage(),
+          routes: [
+            // Events the user RSVP'd to: context.push('/profile/plans')
+            GoRoute(
+                path: 'plans', builder: (context, state) => const PlansPage()),
+          ],
+        ),
       ],
     ),
   ],

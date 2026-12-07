@@ -5,6 +5,7 @@ import 'firebase_options.dart';
 import 'app_theme.dart';
 import 'router.dart';
 import 'services/preferences_store.dart';
+import 'services/reminder_service.dart';
 import 'services/saved_events_store.dart';
  
 void main() async {
@@ -14,6 +15,9 @@ void main() async {
   );
   await PreferencesStore.instance.load();
   await SavedEventsStore.instance.load();
+  final openedFrom = await ReminderService.instance.init(
+    onOpenEvent: (id) => router.push(eventLocation(id)),
+  );
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
@@ -22,6 +26,12 @@ void main() async {
     ),
   );
   runApp(const InVolveApp());
+
+  // A tapped reminder launched the app, so open its event. Going back from
+  // there leads to the feed.
+  if (openedFrom != null) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => router.go(eventLocation(openedFrom)));
+  }
 }
  
 class InVolveApp extends StatelessWidget {

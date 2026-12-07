@@ -26,6 +26,24 @@ class Event {
   final List<AgendaItem> agenda; // timeline for the details page; may be empty
   final double? latitude;
   final double? longitude;
+
+  /// Set only on events a user hosts through InVolve (copied from the
+  /// submission's `submitterUid` when it's approved). The host reads RSVPs
+  /// for the event inside the app.
+  final String? hostUid;
+
+  /// True when the host asked attendees to RSVP through InVolve.
+  final bool rsvpRequired;
+
+  /// Most RSVPs the host will accept, or null for no limit.
+  final int? capacity;
+
+  /// How many people have RSVP'd so far (kept up to date by [RsvpService]).
+  final int rsvpCount;
+
+  /// Extra short-answer questions the host asks on the RSVP form.
+  final List<String> rsvpQuestions;
+
   const Event({
     required this.id,
     required this.categoryId,
@@ -43,7 +61,21 @@ class Event {
     this.agenda = const [],
     this.latitude,
     this.longitude,
+    this.hostUid,
+    this.rsvpRequired = false,
+    this.capacity,
+    this.rsvpCount = 0,
+    this.rsvpQuestions = const [],
   });
+
+  /// True for events whose RSVPs are collected in the app and read by the host.
+  bool get isHostedRsvp => hostUid != null && rsvpRequired;
+
+  /// True when a capacity is set and every spot is taken.
+  bool get isFull => capacity != null && rsvpCount >= capacity!;
+
+  /// True once the event has begun, so RSVPs are closed.
+  bool get hasStarted => eventHasStarted(startsAt);
 
   // Display info comes from the category model, never duplicated on the event.
   EngagementCategory get category => categoryById(categoryId);
@@ -89,6 +121,20 @@ class Event {
     );
   }
 }
+
+/// True once [startsAt] has passed. Null (no date) never counts as started.
+///
+/// A start of exactly midnight usually means only the day is known (for
+/// example a Legistar meeting with no time listed). Those count as started
+/// only once that day is over, so people can still RSVP on the day itself.
+bool eventHasStarted(DateTime? startsAt, {DateTime? now}) {
+  if (startsAt == null) return false;
+  final cutoff = hasTimeOfDay(startsAt) ? startsAt : DateTime(startsAt.year, startsAt.month, startsAt.day + 1);
+  return !(now ?? DateTime.now()).isBefore(cutoff);
+}
+
+/// True when [startsAt] has a real time of day, not just a date.
+bool hasTimeOfDay(DateTime d) => !(d.hour == 0 && d.minute == 0 && d.second == 0);
 
 /// Legistar sends the date and a separate "h:mm AM" string.
 DateTime _combine(DateTime day, String? time) {
