@@ -97,7 +97,7 @@ service cloud.firestore {
         && request.resource.data.title.size() <= 100
         && request.resource.data.categoryId in [
           'civic', 'direct-service', 'neighborhood',
-          'cause-action', 'local-culture', 'mutual-aid'
+          'cause-action', 'local-culture'
         ]
         && request.resource.data.startsAt is timestamp
         && request.resource.data.submissionType in ['hosted', 'found']
