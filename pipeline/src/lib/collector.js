@@ -4,7 +4,6 @@ export const CATEGORY_IDS = [
    "neighborhood",
    "cause-action",
    "local-culture",
-   "mutual-aid",
 ];
 const isNycCoord = (lat, lng) =>
    Number.isFinite(lat) &&
