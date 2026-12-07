@@ -21,6 +21,7 @@ class AppColors {
   static const rustLight = Color(0xFFFCEEE7);
   static const blue = Color(0xFF1A5C8C);
   static const blueLight = Color(0xFFE6F0F8);
+  static const alert = Color(0xFFD93025); // notification dot
 }
 
 class AppTheme {

@@ -18,6 +18,12 @@ const run = async (fn, rec, ...rest) => {
   await fn(rec, c, ...rest);
   return c;
 };
+// For mappers that geocode (Legistar, permits), which are async.
+const runAsync = async (fn, rec, ...rest) => {
+  const c = new Collector('t', NOW);
+  await fn(rec, c, ...rest);
+  return c;
+};
 
 // Keep the suite offline and independent of the committed geocode cache: serve one canned
 // geocoder answer (250 Broadway), fail everything else (-> null). geocode() persists hits to
@@ -380,4 +386,110 @@ test('getDb rejects missing / malformed credentials without touching the network
   assert.equal(hasCredentials({}), false);
   await assert.rejects(getDb({}), /No Firebase credentials/);
   await assert.rejects(getDb({ FIREBASE_SERVICE_ACCOUNT: '{nope' }), /not valid JSON/);
+});
+
+// ── Approved submissions ────────────────────────────────────────────────────
+
+const ts = (iso) => ({ toDate: () => new Date(iso) }); // Firestore Timestamp stand-in
+const SUBMISSION = {
+  title: '  Park cleanup ',
+  categoryId: 'neighborhood',
+  org: 'Friends of the Park',
+  location: 'Central Park',
+  description: 'Bring gloves.',
+  url: '',
+  startsAt: ts('2026-10-20T14:00:00Z'),
+  hasTime: true,
+  submissionType: 'hosted',
+  submitterUid: 'host1',
+  status: 'approved',
+  rsvpRequired: true,
+  capacity: 25,
+  rsvpQuestions: ['Dietary needs?', '  ', 'T-shirt size?'],
+};
+
+test('submissions: approved hosted event maps with host and RSVP fields', async () => {
+  const { mapSubmission } = await import('../src/sources/submissions.js');
+  const { id, data } = mapSubmission('sub123', SUBMISSION, NOW);
+  assert.equal(id, 'sub123'); // same id as the submission, so the guest list finds it
+  assert.equal(data.title, 'Park cleanup');
+  assert.equal(data.hostUid, 'host1');
+  assert.equal(data.rsvpRequired, true);
+  assert.equal(data.capacity, 25);
+  assert.deepEqual(data.rsvpQuestions, ['Dietary needs?', 'T-shirt size?']);
+  assert.equal(data.startsAt.toISOString(), '2026-10-20T14:00:00.000Z');
+  assert.equal(data.expiresAt.toISOString(), '2026-10-20T17:00:00.000Z'); // +3h for timed
+  assert.equal(data.url, undefined); // empty link left out
+  assert.equal('rsvpCount' in data, false); // the writer decides, so re-syncs never reset it
+  // never copied: review/personal fields
+  for (const k of ['submitterUid', 'status', 'submittedAt', 'submissionType']) assert.equal(k in data, false);
+});
+
+test('submissions: found events have no host; RSVPs-off has no RSVP settings', async () => {
+  const { mapSubmission } = await import('../src/sources/submissions.js');
+  const found = mapSubmission('f1', { ...SUBMISSION, submissionType: 'found', url: 'https://x.org' }, NOW).data;
+  assert.equal(found.hostUid, undefined);
+  assert.equal(found.rsvpRequired, undefined);
+  assert.equal(found.url, 'https://x.org');
+  const off = mapSubmission('h2', { ...SUBMISSION, rsvpRequired: undefined, capacity: undefined, rsvpQuestions: undefined }, NOW).data;
+  assert.equal(off.hostUid, 'host1');
+  assert.equal(off.rsvpRequired, false);
+  assert.equal(off.capacity, undefined);
+  assert.equal(off.rsvpQuestions, undefined);
+});
+
+test('submissions: skips pending, bad, and past ones; date-only lasts the day', async () => {
+  const { mapSubmission } = await import('../src/sources/submissions.js');
+  assert.deepEqual(mapSubmission('a', { ...SUBMISSION, status: 'pending' }, NOW), { skip: 'not approved' });
+  assert.deepEqual(mapSubmission('b', { ...SUBMISSION, categoryId: 'nope' }, NOW), { skip: 'bad category' });
+  assert.deepEqual(mapSubmission('c', { ...SUBMISSION, title: '  ' }, NOW), { skip: 'missing title' });
+  assert.deepEqual(mapSubmission('d', { ...SUBMISSION, startsAt: null }, NOW), { skip: 'missing/invalid start time' });
+  assert.deepEqual(mapSubmission('e', { ...SUBMISSION, startsAt: ts('2026-10-12T08:00:00Z') }, NOW), { skip: 'past event' });
+  // Date-only, started 10h before NOW: still listed until the day is over.
+  const dateOnly = mapSubmission('f', { ...SUBMISSION, hasTime: false, startsAt: ts('2026-10-12T02:00:00Z') }, NOW);
+  assert.equal(dateOnly.data.hasTime, false);
+  assert.equal(dateOnly.data.expiresAt.toISOString(), '2026-10-13T02:00:00.000Z');
+});
+
+test('publishApprovedSubmissions: merges, adds rsvpCount only for new events', async () => {
+  const { publishApprovedSubmissions } = await import('../src/lib/firestore.js');
+  const { mapSubmission } = await import('../src/sources/submissions.js');
+  const subs = {
+    newOne: SUBMISSION,
+    existing: { ...SUBMISSION, title: 'Renamed cleanup' },
+    old: { ...SUBMISSION, startsAt: ts('2026-01-01T12:00:00Z') },
+  };
+  let queried;
+  const sets = [];
+  const db = {
+    collection: (name) => ({
+      where: (field, op, value) => {
+        queried = { name, field, op, value };
+        return {
+          get: async () => ({
+            docs: Object.entries(subs).map(([id, d]) => ({ id, data: () => d })),
+          }),
+        };
+      },
+      doc: (id) => ({ name, id }),
+    }),
+    getAll: async (...refs) => refs.map((r) => ({ exists: r.id === 'existing' })),
+    batch: () => ({
+      set: (ref, data, opts) => sets.push({ ref, data, opts }),
+      commit: async () => {},
+    }),
+  };
+  const Timestamp = { fromDate: (d) => ({ ts: d.toISOString() }) };
+  const { published, skips } = await publishApprovedSubmissions({ db, Timestamp }, mapSubmission, NOW);
+
+  assert.deepEqual(queried, { name: 'submissions', field: 'status', op: '==', value: 'approved' });
+  assert.equal(published, 2);
+  assert.deepEqual(skips, [{ reason: 'past event', ref: 'old' }]);
+  const byId = Object.fromEntries(sets.map((s) => [s.ref.id, s]));
+  assert.equal(byId.newOne.ref.name, 'events');
+  assert.deepEqual(byId.newOne.opts, { merge: true });
+  assert.equal(byId.newOne.data.rsvpCount, 0);
+  assert.equal('rsvpCount' in byId.existing.data, false); // keeps the people already going
+  assert.equal(byId.existing.data.title, 'Renamed cleanup');
+  assert.deepEqual(byId.newOne.data.expiresAt, { ts: '2026-10-20T17:00:00.000Z' });
 });
