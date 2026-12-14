@@ -8,6 +8,7 @@
 import { Collector } from "../lib/collector.js";
 import { fetchJson, sleep } from "../lib/http.js";
 import { cleanText, stripMarkdown, truncate } from "../lib/text.js";
+import geocode from "../lib/geocode.js";
 
 const BASE = "https://api.mobilize.us/v1/organizations/1/events";
 const CENTER_ZIP = "10001"; // Midtown Manhattan
@@ -37,7 +38,7 @@ export function isNycZip(zip) {
 
 const PRIVATE_ADDRESS = /address is private/i;
 
-export function mapMobilize(e, collector, now) {
+export async function mapMobilize(e, collector, now) {
    const id = `mobilize-${e.id}`;
    const loc = e.location;
    if (e.is_virtual || !loc) {
@@ -83,8 +84,19 @@ export function mapMobilize(e, collector, now) {
    const description =
       cleanText(stripMarkdown(String(e.description ?? ""))) ||
       cleanText(e.summary);
-   const lat = loc.location?.latitude;
-   const lng = loc.location?.longitude;
+   let lat = loc.location?.latitude;
+   let lng = loc.location?.longitude;
+   // No coordinates from Mobilize: geocode the street address, or for a private
+   // address just the ZIP, which gives an approximate pin and reveals nothing.
+   if (slot && !(Number.isFinite(lat) && Number.isFinite(lng))) {
+      const query = priv
+         ? `${loc.postal_code}, New York, NY`
+         : [street || venue, cleanText(loc.locality), loc.region, loc.postal_code]
+              .filter(Boolean)
+              .join(", ");
+      const geo = query && (await geocode(query));
+      if (geo) ({ latitude: lat, longitude: lng } = geo);
+   }
    collector.add({
       id,
       categoryId: "cause-action",
@@ -113,6 +125,7 @@ export async function fetchMobilize({ now, days, log }) {
    first.searchParams.set("per_page", String(PER_PAGE));
 
    const c = new Collector("mobilize", now);
+   c.windowEnd = new Date(horizon * 1000);
    let url = first.toString();
    for (let page = 1; url && page <= MAX_PAGES; page++) {
       const body = await fetchJson(url);
@@ -121,11 +134,12 @@ export async function fetchMobilize({ now, days, log }) {
          body.results_limited_to &&
          body.count >= body.results_limited_to
       ) {
+         c.complete = false; // truncated: must not be used to delete anything
          log(
             `mobilize: result count hit the API cap of ${body.results_limited_to}; some events may be missing`,
          );
       }
-      for (const e of body.data ?? []) mapMobilize(e, c, now);
+      for (const e of body.data ?? []) await mapMobilize(e, c, now);
       // Only ever follow pagination links on the Mobilize API host.
       url =
          body.next && new URL(body.next).host === "api.mobilize.us"
@@ -133,7 +147,10 @@ export async function fetchMobilize({ now, days, log }) {
             : null;
       if (url) await sleep(PAGE_DELAY_MS);
    }
-   if (url)
+   if (url) {
+      c.complete = false;
       log(`mobilize: stopped after ${MAX_PAGES} pages; more results exist`);
+   }
+   c.dedupe();
    return c;
 }

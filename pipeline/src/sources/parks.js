@@ -2,6 +2,7 @@ import { Collector } from "../lib/collector.js";
 import { fetchJson } from "../lib/http.js";
 import { cleanText, truncate } from "../lib/text.js";
 import { parseNyLocalIso } from "../lib/time.js";
+import geocode from "../lib/geocode.js";
 
 const ENDPOINT = "https://data.cityofnewyork.us/resource/w3wp-dpdi.json";
 
@@ -12,9 +13,16 @@ function categoryFor(categories) {
       : "local-culture";
 }
 
-export function mapParks(e, collector) {
+export async function mapParks(e, collector) {
    const id = `parks-${e.guid}`;
    const title = cleanText(e.title);
+
+   if (/^ongoing\b/i.test(title)) {
+      return (
+         collector.fetched++,
+         collector.skip("ongoing exhibit/program", `${id} ${title}`)
+      );
+   }
    if (/^cancel+ed\b/i.test(title)) {
       return (
          collector.fetched++,
@@ -33,9 +41,28 @@ export function mapParks(e, collector) {
    const link = e.link?.url
       ? String(e.link.url).replace(/^http:\/\//, "https://")
       : undefined;
-   const [lat, lng] = String(e.coordinates ?? "")
+   let [lat, lng] = String(e.coordinates ?? "")
       .split(",")
       .map((s) => parseFloat(s));
+   // Some records have no coordinates: fall back to geocoding the park's name.
+   // Only after the skips above, and only when the dataset gave us nothing usable
+   // (the Collector rejects non-NYC values, so bad ones are retried here too).
+   const startsAt = parseNyLocalIso(e.starttime);
+   if (
+      startsAt &&
+      !(
+         Number.isFinite(lat) &&
+         Number.isFinite(lng) &&
+         lat > 40.4 &&
+         lat < 41 &&
+         lng > -74.4 &&
+         lng < -73.6
+      )
+   ) {
+      const place = cleanText(e.parknames) || cleanText(e.location);
+      const geo = place && (await geocode(`${place}, New York, NY`));
+      if (geo) ({ latitude: lat, longitude: lng } = geo);
+   }
    collector.add({
       id,
       categoryId: categoryFor(e.categories),
@@ -43,7 +70,7 @@ export function mapParks(e, collector) {
       org: "NYC Parks",
       location: cleanText(e.location) || cleanText(e.parknames),
       description: truncate(description, 600),
-      startsAt: parseNyLocalIso(e.starttime),
+      startsAt,
       endsAt: parseNyLocalIso(e.endtime),
       action: e.registration_url?.url ? "Register" : undefined,
       url: link,
@@ -83,6 +110,33 @@ async function logParksHttpError(res, { attempt, url }) {
    );
 }
 
+/**
+ * Parks lists a weekly class as one record per date, so ~3/4 of the feed is the same
+ * handful of series repeated. Keep only the next occurrence of each (same title and
+ * place); the rest reappear automatically once the earlier one has passed.
+ */
+export function collapseSeries(collector) {
+   const key = (d) =>
+      `${d.title}|${d.location}`.toLowerCase().replace(/\s+/g, " ");
+   const next = new Map(); // key -> { id, startsAt }
+   for (const [id, { data }] of collector.docs) {
+      const k = key(data);
+      const cur = next.get(k);
+      if (!cur || data.startsAt < cur.startsAt)
+         next.set(k, { id, startsAt: data.startsAt });
+   }
+   for (const [id, { data }] of [...collector.docs]) {
+      const keep = next.get(key(data)).id;
+      if (keep !== id) {
+         collector.docs.delete(id);
+         collector.skip(
+            "recurring series (next occurrence kept)",
+            `${id} ${data.title}`,
+         );
+      }
+   }
+}
+
 export async function fetchParks({ now }) {
    const url = new URL(ENDPOINT);
    url.searchParams.set("$limit", "5000");
@@ -91,6 +145,14 @@ export async function fetchParks({ now }) {
    });
    if (!Array.isArray(items)) throw new Error("Parks: expected a JSON array");
    const c = new Collector("parks", now);
-   for (const e of items) mapParks(e, c);
+   for (const e of items) await mapParks(e, c);
+   collapseSeries(c);
+   c.dedupe();
+   // The dataset is one fixed window and we read all of it, so coverage ends at the
+   // last start time it contains (not now + --days).
+   const starts = items
+      .map((e) => parseNyLocalIso(e.starttime))
+      .filter(Boolean);
+   if (starts.length) c.windowEnd = new Date(Math.max(...starts));
    return c;
 }
