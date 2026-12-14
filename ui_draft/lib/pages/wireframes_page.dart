@@ -580,7 +580,7 @@ void _addEvent(_Wire w) {
 
 void _saved(_Wire w) {
   w.header('Saved ', eyebrow: 'Your list', italicTail: 'events');
-  final cats = [_cat(CategoryIds.directService), _cat(CategoryIds.civic), _cat(CategoryIds.mutualAid)];
+  final cats = [_cat(CategoryIds.directService), _cat(CategoryIds.civic), _cat(CategoryIds.neighborhood)];
   for (var i = 0; i < cats.length; i++) {
     final y = 82.0 + i * 76;
     w.card(16, y, 188, 68, rx: 10);

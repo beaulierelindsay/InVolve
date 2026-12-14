@@ -33,10 +33,11 @@ service cloud.firestore {
       allow create, delete: if false;
 
       allow update: if signedIn() && (
-        // RSVP (any event): count goes up by one, only in the same write that
-        // creates the user's own RSVP, and never past capacity.
+        // RSVP: count goes up by one, only in the same write that creates the
+        // user's own RSVP, and never past capacity.
         (
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rsvpCount'])
+          && resource.data.get('rsvpRequired', false) == true
           && request.resource.data.rsvpCount == resource.data.get('rsvpCount', 0) + 1
           && !exists(myRsvpPath(eventId))
           && existsAfter(myRsvpPath(eventId))
@@ -97,7 +98,7 @@ service cloud.firestore {
         && request.resource.data.title.size() <= 100
         && request.resource.data.categoryId in [
           'civic', 'direct-service', 'neighborhood',
-          'cause-action', 'local-culture'
+          'cause-action', 'local-culture', 'mutual-aid'
         ]
         && request.resource.data.startsAt is timestamp
         && request.resource.data.submissionType in ['hosted', 'found']
@@ -159,12 +160,9 @@ service cloud.firestore {
         && rsvpId == request.auth.uid + '_' + request.resource.data.eventId
         && validRsvp(request.resource.data)
         && (
-          // Plan-only RSVP (Legistar, Parks, etc.): nobody else can read it,
-          // but the event's public count goes up by one in the same write.
+          // Plan-only RSVP (Legistar, Parks, etc.): nobody else can read it.
           (!('hostUid' in request.resource.data)
-            && request.resource.data.shareWithOrganizer == false
-            && getAfter(eventPath(request.resource.data.eventId)).data.get('rsvpCount', 0)
-                 == get(eventPath(request.resource.data.eventId)).data.get('rsvpCount', 0) + 1)
+            && request.resource.data.shareWithOrganizer == false)
           ||
           // Hosted RSVP: hostUid must be the event's real host, RSVPs must be
           // on, and the event's count must go up by one in the same write.
