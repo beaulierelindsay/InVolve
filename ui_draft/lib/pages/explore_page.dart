@@ -12,7 +12,6 @@ import '../services/location_service.dart';
 import '../services/preferences_store.dart';
 import '../services/saved_events_store.dart';
 import '../utils/coordinates.dart';
-import '../utils/distance.dart';
 import '../utils/map_markers.dart';
 import '../utils/nearby_stats.dart';
 
