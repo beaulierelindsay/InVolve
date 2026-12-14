@@ -12,6 +12,7 @@ import '../services/location_service.dart';
 import '../services/preferences_store.dart';
 import '../services/saved_events_store.dart';
 import '../utils/coordinates.dart';
+import '../utils/distance.dart';
 import '../utils/map_markers.dart';
 import '../utils/nearby_stats.dart';
 
@@ -101,7 +102,9 @@ class _ExplorePageState extends State<ExplorePage> {
     // A focused event (from an event's "Where" card) always shows, even when
     // it is farther away than the nearby radius.
     final focus = _focus;
-    if (focus != null && _events.any((e) => e.id == focus.id) && !nearby.any((e) => e.id == focus.id)) {
+    if (focus != null &&
+        _events.any((e) => e.id == focus.id) &&
+        !nearby.any((e) => e.id == focus.id)) {
       final live = _events.firstWhere((e) => e.id == focus.id);
       if (hasValidCoordinates(live.latitude, live.longitude)) nearby.add(live);
     }
@@ -346,12 +349,15 @@ class _Legend extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppColors.border),
       ),
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        item(const Color(0xFF757575), 'You'),
-        item(AppColors.blue, 'Going'),
-        item(AppColors.forest, 'For you'),
-        item(AppColors.purple, 'Nearby'),
-      ]),
+      child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            item(const Color(0xFF757575), 'You'),
+            item(AppColors.blue, 'Going'),
+            item(AppColors.forest, 'For you'),
+            item(AppColors.purple, 'Nearby'),
+          ]),
     );
   }
 }
