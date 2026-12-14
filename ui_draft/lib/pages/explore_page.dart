@@ -18,9 +18,13 @@ import '../utils/nearby_stats.dart';
 const _nycCenter = LatLng(40.7128, -74.0060);
 const _nycZoom = 10.5;
 const _nearUserZoom = 12.5;
+const _focusZoom = 15.0;
 
 class ExplorePage extends StatefulWidget {
-  const ExplorePage({super.key});
+  /// When set (from an event's "Where" card), the map opens centered on this
+  /// event with its preview card showing.
+  final Event? focus;
+  const ExplorePage({super.key, this.focus});
 
   @override
   State<ExplorePage> createState() => _ExplorePageState();
@@ -39,7 +43,17 @@ class _ExplorePageState extends State<ExplorePage> {
 
   late final CameraPosition _initialCamera = _initialCameraPosition();
 
+  Event? get _focus => widget.focus != null &&
+          hasValidCoordinates(widget.focus!.latitude, widget.focus!.longitude)
+      ? widget.focus
+      : null;
+
   CameraPosition _initialCameraPosition() {
+    final focus = _focus;
+    if (focus != null) {
+      return CameraPosition(
+          target: LatLng(focus.latitude!, focus.longitude!), zoom: _focusZoom);
+    }
     final lat = LocationService.instance.latitude;
     final lng = LocationService.instance.longitude;
     if (hasValidCoordinates(lat, lng)) {
@@ -51,6 +65,7 @@ class _ExplorePageState extends State<ExplorePage> {
   @override
   void initState() {
     super.initState();
+    _selected = _focus;
     PreferencesStore.instance.addListener(_onPrefsChanged);
     SavedEventsStore.instance.addListener(_onPrefsChanged);
     _subscription = EventService().watchEvents().listen(
@@ -77,11 +92,21 @@ class _ExplorePageState extends State<ExplorePage> {
 
   /// All events with coordinates that are near the user (or all of them when
   /// the user's location is unknown).
-  List<Event> get _mappableEvents => nearbyEvents(
-        _events,
-        userLat: LocationService.instance.latitude,
-        userLng: LocationService.instance.longitude,
-      );
+  List<Event> get _mappableEvents {
+    final nearby = nearbyEvents(
+      _events,
+      userLat: LocationService.instance.latitude,
+      userLng: LocationService.instance.longitude,
+    );
+    // A focused event (from an event's "Where" card) always shows, even when
+    // it is farther away than the nearby radius.
+    final focus = _focus;
+    if (focus != null && _events.any((e) => e.id == focus.id) && !nearby.any((e) => e.id == focus.id)) {
+      final live = _events.firstWhere((e) => e.id == focus.id);
+      if (hasValidCoordinates(live.latitude, live.longitude)) nearby.add(live);
+    }
+    return nearby;
+  }
 
   void _onPrefsChanged() {
     if (mounted) setState(() {});

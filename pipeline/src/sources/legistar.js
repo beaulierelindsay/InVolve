@@ -14,6 +14,10 @@ const KNOWN_PLACES = [
    [/city hall/i, "260 Broadway, New York, NY"],
 ];
 
+// Legistar has no end time. Without one the event would expire (and be deleted by the
+// cleanup) the minute it starts, so assume a typical hearing length.
+const DEFAULT_DURATION_MS = 2 * 60 * 60 * 1000;
+
 const CLIENT = "nyc";
 const ORG = "NYC Council";
 
@@ -45,6 +49,7 @@ export async function mapLegistar(e, collector) {
    const body = cleanText(e.EventBodyName) || "Public meeting";
    const comment = cleanText(e.EventComment);
    const geo = await legistarCoords(e.EventLocation);
+   const startsAt = legistarStart(e.EventDate, e.EventTime);
    collector.add({
       id: `legistar-${e.EventId}`,
       categoryId: "civic",
@@ -55,7 +60,8 @@ export async function mapLegistar(e, collector) {
          comment || `Public meeting of the ${body}. Open to the public.`,
          600,
       ),
-      startsAt: legistarStart(e.EventDate, e.EventTime),
+      startsAt,
+      endsAt: startsAt && new Date(startsAt.getTime() + DEFAULT_DURATION_MS),
       action: "View agenda",
       url: e.EventInSiteURL || undefined,
       latitude: geo?.latitude,
@@ -82,6 +88,8 @@ export async function fetchLegistar({ now, days }) {
       throw new Error("Legistar: expected a JSON array");
 
    const c = new Collector("legistar", now);
+   c.windowEnd = new Date(now.getTime() + days * 86_400_000);
    for (const e of items) await mapLegistar(e, c);
+   c.dedupe();
    return c;
 }

@@ -11,8 +11,10 @@ import '../app_theme.dart';
 const _trustedDomains = <String>{
   'legistar.com', // NYC Council meetings (seen as nyc.legistar.com)
   'mobilize.us', // cause-action events
-  // TODO(team): add the real domains for the remaining sources, for example
-  // the ticketing source and the NYC open-data / parks sources.
+  'nycgovparks.org', // NYC Parks events (www.nycgovparks.org)
+  'vote.nyc', // NYC Board of Elections (voting guide)
+  'elections.ny.gov', // NY State Board of Elections (voting guide)
+  'vote.gov', // federal voter registration info (voting guide)
 };
 
 class LinkSafety {
@@ -60,29 +62,38 @@ class LinkSafety {
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Text('Leave InVolve?',
-            style: GoogleFonts.fraunces(fontSize: 20, fontWeight: FontWeight.w400, color: AppColors.ink)),
+            style: GoogleFonts.fraunces(
+                fontSize: 20,
+                fontWeight: FontWeight.w400,
+                color: AppColors.ink)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               "You're about to open an external website. InVolve doesn't control its content.",
-              style: GoogleFonts.outfit(fontSize: 13, height: 1.5, color: AppColors.inkMid),
+              style: GoogleFonts.outfit(
+                  fontSize: 13, height: 1.5, color: AppColors.inkMid),
             ),
             const SizedBox(height: 14),
             Text(uri.host,
-                style: GoogleFonts.outfit(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.ink)),
+                style: GoogleFonts.outfit(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.ink)),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text('Cancel', style: GoogleFonts.outfit(color: AppColors.inkMuted)),
+            child: Text('Cancel',
+                style: GoogleFonts.outfit(color: AppColors.inkMuted)),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: Text('Continue',
-                style: GoogleFonts.outfit(fontWeight: FontWeight.w600, color: AppColors.forest)),
+                style: GoogleFonts.outfit(
+                    fontWeight: FontWeight.w600, color: AppColors.forest)),
           ),
         ],
       ),
@@ -97,10 +108,12 @@ class LinkSafety {
     } catch (_) {
       opened = false;
     }
-    if (!opened && context.mounted) _toast(context, "Couldn't open the website.");
+    if (!opened && context.mounted)
+      _toast(context, "Couldn't open the website.");
   }
 
   static void _toast(BuildContext context, String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 }

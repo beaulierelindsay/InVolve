@@ -33,7 +33,6 @@ class CategoryIds {
   static const neighborhood = 'neighborhood';
   static const causeAction = 'cause-action';
   static const localCulture = 'local-culture';
-  static const mutualAid = 'mutual-aid';
 }
  
 const List<EngagementCategory> allCategories = [
@@ -97,18 +96,6 @@ const List<EngagementCategory> allCategories = [
     color: Color(0xFFB5481A),
     lightColor: Color(0xFFFCEEE7),
   ),
-  EngagementCategory(
-    id: CategoryIds.mutualAid,
-    label: 'Mutual Aid & Crisis Support',
-    shortLabel: 'Mutual Aid',
-    tagline: 'Neighbors helping neighbors',
-    description:
-        'Community care networks — resource drives, emergency response, redistribution, and resilience projects.',
-    examples: ['Resource & supply drives', 'Emergency preparedness', 'Community fridges', 'Elder support networks'],
-    icon: Icons.handshake_outlined,
-    color: Color(0xFF1A5C8C),
-    lightColor: Color(0xFFE6F0F8),
-  ),
 ];
  
 /// Look up a category by id. Throws a clear error if an event carries an
@@ -141,8 +128,6 @@ const Map<String, String> _categoryAliases = {
   'arts-culture': CategoryIds.localCulture,
   'arts-and-culture': CategoryIds.localCulture,
   'local-arts-and-culture': CategoryIds.localCulture,
-  'mutual-aid-and-crisis-support': CategoryIds.mutualAid,
-  'crisis-support': CategoryIds.mutualAid,
 };
 
 /// Translate a raw category string (e.g. "Civic", "Volunteer", "civic")

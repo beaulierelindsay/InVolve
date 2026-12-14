@@ -230,6 +230,36 @@ class _ProfileView extends StatelessWidget {
                   ),
                 ),
 
+                // Voting guide
+                const SizedBox(height: 12),
+                GestureDetector(
+                  onTap: () => context.push('/vote'),
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(color: AppColors.forestLight, borderRadius: BorderRadius.circular(16)),
+                    child: Row(
+                      children: [
+                        Icon(Icons.how_to_vote_outlined, color: AppColors.forest),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('New to voting?',
+                                  style: GoogleFonts.outfit(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.forest)),
+                              const SizedBox(height: 2),
+                              Text('A simple step-by-step guide, from registering to election day.',
+                                  style: GoogleFonts.outfit(fontSize: 12, height: 1.4, color: AppColors.forest)),
+                            ],
+                          ),
+                        ),
+                        Icon(Icons.chevron_right, color: AppColors.forest),
+                      ],
+                    ),
+                  ),
+                ),
+
                 // Sign out only makes sense when signed in
                 if (signedIn) ...[
                   const SizedBox(height: 12),

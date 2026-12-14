@@ -62,7 +62,23 @@ Exception: a Parks *fetch* failure is reported as `FAILED` but does not fail the
 
 - Times are interpreted as America/New_York and stored as UTC Timestamps.
 - Skipped, and logged by reason: missing title, missing/invalid start time,
-  already ended, cancelled (Parks), deferred (Legistar), outside NYC (Mobilize).
-- The pipeline only upserts. It never deletes, so an event that disappears from
-  a source (or is cancelled after it was written) stays in Firestore.
+  already ended, cancelled (Parks), deferred (Legistar), outside NYC (Mobilize),
+  ongoing exhibit, recurring series, duplicate listing.
+- Each run reconciles every source against Firestore (`syncSource`):
+  - Only new or changed docs are written (a `contentHash` is stored on each doc;
+    `updatedAt` is set on write). Optional fields a source stops sending
+    (`latitude`, `longitude`, `action`, `spots`, `url`) are deleted, not left stale.
+  - Live docs inside the window the fetch covered that the source no longer returns
+    (cancelled, postponed, deduped, filtered) are deleted.
+  - Safety guards: nothing is deleted if the fetch was truncated (Mobilize API/page cap,
+    or `--limit`), returned zero docs, or would remove more than 50% of a source's live
+    docs. Rerun with `--force-reconcile` (or the workflow's checkbox) for an intended
+    big cleanup, e.g. after changing filters.
+- Legistar has no end time, so meetings are given a 2 hour duration (they would
+  otherwise expire the minute they start).
+- Parks: "Ongoing ..." exhibits are skipped and recurring series (same title and
+  place) keep only their next date, so a weekly class is one card, not twenty.
+- Identical listings within a source (same title, org, start and place) are deduped.
+- Missing coordinates are geocoded for Parks (park name) and Mobilize (street address;
+  private addresses get only the ZIP centroid).
 - Tests: `npm test`.

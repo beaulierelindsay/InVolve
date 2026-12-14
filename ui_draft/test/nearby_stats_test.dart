@@ -37,7 +37,6 @@ void main() {
     expect(s.inCategory(CategoryIds.directService), 1);
     expect(s.inCategory(CategoryIds.civic), 1);
     expect(s.inCategory(CategoryIds.localCulture), 1);
-    expect(s.inCategory(CategoryIds.mutualAid), 0);
   });
 
   test('without a user location, every mappable event counts', () {
