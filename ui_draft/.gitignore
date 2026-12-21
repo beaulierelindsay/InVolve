@@ -47,3 +47,4 @@ app.*.map.json
 legistar.json
 firebase_service_acc.json
 .env
+firestore_rules.txt
