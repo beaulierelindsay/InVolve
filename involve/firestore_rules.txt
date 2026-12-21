@@ -143,7 +143,7 @@ service cloud.firestore {
       // Single reads: the user's own RSVP is checked by its id, so the app can
       // ask "have I RSVP'd?" before the document exists. The host can read
       // RSVPs to their own events.
-      allow get: if signedIn() && (
+      allow get: if signedIn() && ( any dietary restrictions
         rsvpId.matches(request.auth.uid + '_.+')
         || (resource != null && resource.data.get('hostUid', null) == request.auth.uid)
       );
