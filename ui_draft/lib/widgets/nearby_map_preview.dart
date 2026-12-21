@@ -4,6 +4,7 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 import '../app_theme.dart';
 import '../models/events.dart';
 import '../services/location_service.dart';
+import '../services/my_rsvps_store.dart';
 import '../services/preferences_store.dart';
 import '../services/saved_events_store.dart';
 import '../utils/coordinates.dart';
@@ -45,7 +46,8 @@ class _NearbyMapPreviewState extends State<NearbyMapPreview> {
   bool _syncing = false;
   bool _syncAgain = false;
   // The location the camera is centered on, to notice when it changes.
-  (double?, double?) _centeredOn = (LocationService.instance.latitude, LocationService.instance.longitude);
+  (double?, double?) _centeredOn =
+      (LocationService.instance.latitude, LocationService.instance.longitude);
 
   CameraPosition get _camera {
     final lat = LocationService.instance.latitude;
@@ -66,19 +68,22 @@ class _NearbyMapPreviewState extends State<NearbyMapPreview> {
     super.initState();
     PreferencesStore.instance.addListener(_sync);
     SavedEventsStore.instance.addListener(_sync);
+    MyRsvpsStore.instance.addListener(_sync);
   }
 
   @override
   void dispose() {
     PreferencesStore.instance.removeListener(_sync);
     SavedEventsStore.instance.removeListener(_sync);
+    MyRsvpsStore.instance.removeListener(_sync);
     super.dispose();
   }
 
   @override
   void didUpdateWidget(NearbyMapPreview old) {
     super.didUpdateWidget(old);
-    final now = (LocationService.instance.latitude, LocationService.instance.longitude);
+    final now =
+        (LocationService.instance.latitude, LocationService.instance.longitude);
     if (now != _centeredOn) {
       _centeredOn = now;
       _controller?.animateCamera(CameraUpdate.newCameraPosition(_camera));
@@ -141,8 +146,12 @@ class _NearbyMapPreviewState extends State<NearbyMapPreview> {
   @override
   Widget build(BuildContext context) {
     final count = widget.events == null ? null : _nearby.length;
-    final place = widget.locationLabel.isEmpty ? 'Set your neighborhood' : widget.locationLabel;
-    final countText = count == null ? 'Loading events…' : '$count ${count == 1 ? 'event' : 'events'} on the map';
+    final place = widget.locationLabel.isEmpty
+        ? 'Set your neighborhood'
+        : widget.locationLabel;
+    final countText = count == null
+        ? 'Loading events…'
+        : '$count ${count == 1 ? 'event' : 'events'} on the map';
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(20),
@@ -195,8 +204,12 @@ class _NearbyMapPreviewState extends State<NearbyMapPreview> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.outfit(
-                                fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.forest)),
-                        Text(countText, style: GoogleFonts.outfit(fontSize: 11, color: AppColors.inkMid)),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.forest)),
+                        Text(countText,
+                            style: GoogleFonts.outfit(
+                                fontSize: 11, color: AppColors.inkMid)),
                       ],
                     ),
                   ),
@@ -213,8 +226,11 @@ class _NearbyMapPreviewState extends State<NearbyMapPreview> {
                     children: [
                       Text('Open map',
                           style: GoogleFonts.outfit(
-                              fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.forest)),
-                      Icon(Icons.chevron_right, size: 16, color: AppColors.forest),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.forest)),
+                      Icon(Icons.chevron_right,
+                          size: 16, color: AppColors.forest),
                     ],
                   ),
                 ),
@@ -227,7 +243,8 @@ class _NearbyMapPreviewState extends State<NearbyMapPreview> {
               bottom: 6,
               child: IgnorePointer(
                 child: Text('© OpenFreeMap © OpenStreetMap',
-                    style: GoogleFonts.outfit(fontSize: 9, color: AppColors.inkMid)),
+                    style: GoogleFonts.outfit(
+                        fontSize: 9, color: AppColors.inkMid)),
               ),
             ),
           ],
@@ -248,7 +265,10 @@ class _Chip extends StatelessWidget {
           color: AppColors.canvas,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: AppColors.border),
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 8)],
+          boxShadow: [
+            BoxShadow(
+                color: Colors.black.withValues(alpha: 0.06), blurRadius: 8)
+          ],
         ),
         child: child,
       );

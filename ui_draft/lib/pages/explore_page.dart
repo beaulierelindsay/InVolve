@@ -9,6 +9,7 @@ import '../app_theme.dart';
 import '../models/events.dart';
 import '../services/event_service.dart';
 import '../services/location_service.dart';
+import '../services/my_rsvps_store.dart';
 import '../services/preferences_store.dart';
 import '../services/saved_events_store.dart';
 import '../utils/coordinates.dart';
@@ -68,6 +69,7 @@ class _ExplorePageState extends State<ExplorePage> {
     _selected = _focus;
     PreferencesStore.instance.addListener(_onPrefsChanged);
     SavedEventsStore.instance.addListener(_onPrefsChanged);
+    MyRsvpsStore.instance.addListener(_onPrefsChanged);
     _subscription = EventService().watchEvents().listen(
       (events) {
         _events = events;
@@ -85,6 +87,7 @@ class _ExplorePageState extends State<ExplorePage> {
   void dispose() {
     PreferencesStore.instance.removeListener(_onPrefsChanged);
     SavedEventsStore.instance.removeListener(_onPrefsChanged);
+    MyRsvpsStore.instance.removeListener(_onPrefsChanged);
     _subscription?.cancel();
     _controller?.onCircleTapped.remove(_onCircleTapped);
     super.dispose();
@@ -106,6 +109,13 @@ class _ExplorePageState extends State<ExplorePage> {
         !nearby.any((e) => e.id == focus.id)) {
       final live = _events.firstWhere((e) => e.id == focus.id);
       if (hasValidCoordinates(live.latitude, live.longitude)) nearby.add(live);
+    }
+    for (final event in _events) {
+      if (MyRsvpsStore.instance.isGoing(event) &&
+          hasValidCoordinates(event.latitude, event.longitude) &&
+          !nearby.any((e) => e.id == event.id)) {
+        nearby.add(event);
+      }
     }
     return nearby;
   }
@@ -195,7 +205,7 @@ class _ExplorePageState extends State<ExplorePage> {
     final count = _mappableEvents.length;
     final chipText = _loadError != null
         ? "Couldn't load events"
-        : '$count ${count == 1 ? 'event' : 'events'} near you';
+        : '$count ${count == 1 ? 'event' : 'events'} on the map';
 
     return Scaffold(
       backgroundColor: AppColors.ground,
